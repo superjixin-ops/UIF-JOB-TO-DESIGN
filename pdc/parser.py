@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -49,6 +50,35 @@ def _columns(raw_schema: object) -> tuple[Column, ...]:
             )
         )
     return tuple(out)
+
+
+class _Loader(yaml.SafeLoader):
+    """只把 true/false 当布尔。
+
+    YAML 1.1 还会把 on/off/yes/no 解析成布尔，而流水线里
+    `Join.on:` 是合法参数名——用默认 loader 会变成 `True:`，
+    参数名丢了、类型也错了。
+    """
+
+
+_Loader.yaml_implicit_resolvers = {
+    ch: [
+        (tag, regexp)
+        for tag, regexp in resolvers
+        if tag != "tag:yaml.org,2002:bool"
+    ]
+    for ch, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_Loader.add_implicit_resolver(
+    "tag:yaml.org,2002:bool",
+    re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+    list("tTfF"),
+)
+
+
+def load_yaml(text: str) -> object:
+    """解析 pipeline YAML。别处要读同一份文件时用这个，不用 yaml.safe_load。"""
+    return yaml.load(text, Loader=_Loader)
 
 
 def _names(value: object) -> tuple[str, ...]:
@@ -170,7 +200,7 @@ def _load(raw: dict | None) -> LoadSpec | None:
 def parse_text(text: str, name: str = "pipeline.yaml", source_path: str = "") -> PipelineFacts:
     """从字符串解析。生成器要在内存里校验产物，不落盘。"""
     try:
-        data = yaml.safe_load(text)
+        data = load_yaml(text)
     except yaml.YAMLError as exc:
         raise PipelineParseError(f"{name} 不是合法 YAML") from exc
 

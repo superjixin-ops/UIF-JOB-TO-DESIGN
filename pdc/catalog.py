@@ -155,12 +155,14 @@ def scan_corpus(
                 {k: v for k, v in item.items() if k not in UNIVERSAL_TRANSFORM}
             )
 
+    from pdc.parser import load_yaml
+
     skip = exclude or set()
     for p in Path(root).rglob("*.yaml"):
         if str(p) in skip:
             continue
         try:
-            d = yaml.safe_load(p.read_text(encoding="utf-8"))
+            d = load_yaml(p.read_text(encoding="utf-8"))
         except (yaml.YAMLError, OSError, UnicodeDecodeError):
             # 一条坏文件不能拖垮整次扫描。真实语料里确实有解析不了的。
             continue
@@ -342,10 +344,15 @@ def trust_of(
     count: int,
     source_present: bool = False,
     source_required: bool = False,
+    doc_default: object = None,
 ) -> str:
     """一个参数该信谁。规则顺序不能换：越具体的证据越先判。
 
-    源码排第一：不传会崩，这是硬事实；文档的 `*` 只是排版。
+    源码排第一：不传会崩，这是硬事实。
+    第二是"有没有默认值"：文档标了 `*` 又写了 `defaults to True`，
+    这两件事 mutually exclusive——有默认值就不可能是必填。
+    `CreateCheckpoint.clearCache` 就是这样：文档说必填，94.8% 的人写，
+    剩下 5.2% 不写也跑得好好的，因为它有默认值。
     """
     if source_present:
         if source_required:
@@ -355,12 +362,14 @@ def trust_of(
         return OPTIONAL
     if schema_required:
         return REQUIRED
-    if doc_required:
-        return REQUIRED if rate >= RARE else CONFLICT
-    if not doc_present and rate >= ALWAYS and count >= MIN_SAMPLES:
-        return UNDOCUMENTED
-    if doc_present and rate >= ALWAYS and count >= MIN_SAMPLES:
-        return CONVENTIONAL
+    if doc_required and doc_default is None:
+        if rate >= RARE:
+            return REQUIRED
+        # 样本太小不判冲突：UrlCleanUp 全库只有 7 次，
+        # 说"文档和语料冲突"没有统计意义。
+        return CONFLICT if count >= MIN_SAMPLES else OPTIONAL
+    if rate >= ALWAYS and count >= MIN_SAMPLES:
+        return CONVENTIONAL if doc_present else UNDOCUMENTED
     if doc_present and rate == 0 and count >= MIN_SAMPLES:
         return DEPRECATED
     return OPTIONAL
@@ -413,6 +422,7 @@ def _card(
                 count=count,
                 source_present=pname in source_params,
                 source_required=bool(s.get("required")),
+                doc_default=(d or {}).get("default"),
             ),
         }
 
@@ -503,7 +513,9 @@ def check(facts: Any, catalog: dict[str, Any]) -> list[Issue]:
                     )
                 )
                 continue
-            present = set(t.detail)
+            # 畸形 YAML 会把 `true:` 解析成布尔键，得到 "True" 这种参数名。
+            # 不过滤会误报"字典外的参数"。
+            present = {k for k in t.detail if IDENT_RE.match(str(k))}
             # SparkSql 的 SQL 存在 t.sql 里，不在 detail 里。
             # 不补这一行，每个 SparkSql 都会被误报"缺 query"。
             if t.sql is not None:
@@ -514,10 +526,15 @@ def check(facts: Any, catalog: dict[str, Any]) -> list[Issue]:
             # 那不是缺参数，是选了另一套。实测这一条能消掉 795 条噪声。
             suppress: set[str] = set()
             if t.transform_type == "Join":
+                # 三代方言：mapColumns（主流）、joinMapping（文档）、
+                # on（最早，只在测试文件里见到）。选了哪一代，
+                # 就不再要求另外两代的参数。
                 if "mapColumns" in present:
-                    suppress = {"joinMapping", "left", "right"}
+                    suppress = {"joinMapping", "left", "right", "on"}
                 elif "joinMapping" in present:
-                    suppress = {"mapColumns"}
+                    suppress = {"mapColumns", "on"}
+                elif "on" in present:
+                    suppress = {"mapColumns", "joinMapping", "left", "right"}
 
             # Join 有两套方言，混用是非法 YAML。集群跑哪一套不确定时，
             # 至少要保证"一条 pipeline 里只用一种"。
@@ -546,7 +563,7 @@ def check(facts: Any, catalog: dict[str, Any]) -> list[Issue]:
                 key = (job.job_type, t.transform_type, pname)
                 if key in seen:
                     continue
-                if meta["trust"] == REQUIRED:
+                if meta["trust"] == REQUIRED and pname not in suppress:
                     seen.add(key)
                     issues.append(
                         Issue(

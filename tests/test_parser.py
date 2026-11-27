@@ -154,3 +154,35 @@ def test_parse_text_matches_parse_pipeline(tmp_path):
     from_text = parse_text(f.read_text(encoding="utf-8"), name="p.yaml")
     assert from_text.name == from_file.name
     assert [j.job_type for j in from_text.jobs] == [j.job_type for j in from_file.jobs]
+
+
+def test_on_key_is_not_parsed_as_boolean(tmp_path):
+    """YAML 1.1 会把 on: 解析成 True，参数名就丢了。
+
+    流水线里 Join 的 `on:` 是合法参数名（最早的方言）。
+    """
+    f = tmp_path / "on.yaml"
+    f.write_text(
+        "apiVersion: crd.ibm.k8s.io/v1\n"
+        "kind: FactPipeline\n"
+        "metadata: {name: on-key}\n"
+        "spec:\n"
+        "  jobs:\n"
+        "    - jobType: eid\n"
+        "      setups: {size: T}\n"
+        "      extract:\n"
+        "        - alias: A\n"
+        "          connections:\n"
+        "            - connector: cos\n"
+        "              credentials: cos\n"
+        "              query: a/b\n"
+        "      transform:\n"
+        "        - transformType: Join\n"
+        "          objectNames: [A, B]\n"
+        "          on:\n"
+        "            B.ID: A.ID\n"
+        "          aliasResult: A\n",
+        encoding="utf-8",
+    )
+    facts = parse_pipeline(f)
+    assert list(facts.jobs[0].transforms[0].detail) == ["on"]

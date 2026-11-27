@@ -116,6 +116,31 @@ class TestTrust:
             doc_present=True, doc_required=False, schema_required=False, rate=0.1, count=100
         ) == OPTIONAL
 
+    def test_documented_default_beats_required_star(self) -> None:
+        """文档标了必填，又写了默认值——有默认值就不可能是必填。"""
+        # 94.8% 略低于 95% 的"总写"阈值，所以落成 optional；
+        # 关键是它不再是 required——那 5.2% 不写的人不会报错。
+        got = trust_of(
+            doc_present=True,
+            doc_required=True,
+            doc_default="True",
+            schema_required=False,
+            rate=0.948,
+            count=852,
+        )
+        assert got in {CONVENTIONAL, OPTIONAL}
+
+    def test_required_with_tiny_sample_is_not_conflict(self) -> None:
+        # UrlCleanUp 全库 7 次，判"冲突"没有统计意义。
+        assert trust_of(
+            doc_present=True,
+            doc_required=True,
+            doc_default=None,
+            schema_required=False,
+            rate=0.0,
+            count=7,
+        ) == OPTIONAL
+
     def test_small_sample_is_not_a_convention(self) -> None:
         # 3 条流水线都写，不等于惯例。
         assert trust_of(
@@ -491,6 +516,17 @@ class TestJoinCheck:
         path = self._pipeline(tmp_path, "          mapColumns: {ID: ID}\n")
         codes = [i.code for i in check(parse_pipeline(path), self._catalog_with_conflict())]
         assert "C_CONFLICT_PARAM" not in codes
+
+    def test_current_join_does_not_require_map_columns(self, tmp_path) -> None:
+        """写了 joinMapping 就不该再要求 mapColumns。"""
+        path = self._pipeline(
+            tmp_path,
+            "          joinMapping: {A.ID: B.ID}\n"
+            "          left: A\n"
+            "          right: B\n",
+        )
+        codes = [i.code for i in check(parse_pipeline(path), self._catalog_with_conflict())]
+        assert "C_MISSING_PARAM" not in codes
 
     def test_join_without_any_dialect_is_reported(self, tmp_path) -> None:
         path = self._pipeline(tmp_path, "          how: left\n")
