@@ -280,15 +280,28 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
 
         eid_columns: list[SpecColumn] = []
         eid_targets: list[str] = []
+        seen_eid: set[str] = set()
         for row in src_rows[1:]:
             target = _cell(row, src_idx, "Target Column")
             if not target:
                 continue
             name = str(target).strip()
             eid_targets.append(name)
+            # 多分支写同一目标列时，表里会出现两行。schema 只能有一次，
+            # 保留第一次出现的定义；变换行两行都保留。
+            if name in seen_eid:
+                continue
+            seen_eid.add(name)
             eid_columns.append(
                 _to_column(name, str(_cell(row, src_idx, "Column Type") or ""),
                            normalize(_cell(row, src_idx, "Null")) != "n")
+            )
+
+        dup_eid = sorted({n for n in eid_targets if eid_targets.count(n) > 1})
+        if dup_eid:
+            warnings.append(
+                f"Source to EID 有 {len(dup_eid)} 个重复目标列，schema 保留第一次出现："
+                + ", ".join(dup_eid[:5])
             )
 
         dm_columns: list[SpecColumn] = []

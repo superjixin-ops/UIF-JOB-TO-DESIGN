@@ -74,6 +74,7 @@ def _make_workbook(
     suffix: bool = True,
     a_type: str = "INTEGER",
     ddl_order: tuple[str, str] = ("A", "B"),
+    duplicate_a: bool = False,
 ) -> None:
     wb = Workbook()
 
@@ -85,6 +86,8 @@ def _make_workbook(
     ])
     ws.append(["sys", "a", "Simple Movement", "", "", "A", a_type, "", "N", "1", ""])
     ws.append(["sys", "b", "Simple Movement and Lookup from DIM.CODE", "", "", "B", "STRING", "", "Y", "x", ""])
+    if duplicate_a:
+        ws.append(["sys", "a2", "Simple Movement", "", "", "A", a_type, "", "N", "1", ""])
 
     ws2 = wb.create_sheet("EID to DM - Dim, Fact name" if suffix else "EID to DM")
     ws2.append([
@@ -141,6 +144,16 @@ def test_character_type_is_accepted(tmp_path: Path) -> None:
     _make_workbook(p, a_type="CHARACTER(10)")
     spec = read_design(p)
     assert spec.loads[0].columns[0].data_type == "StringType"
+
+
+def test_duplicate_target_columns_are_deduped(tmp_path: Path) -> None:
+    """多分支写同一目标列：schema 只保留一次，并告警。"""
+    p = tmp_path / "dup.xlsm"
+    _make_workbook(p, duplicate_a=True)
+    spec = read_design(p)
+    names = [c.name for c in spec.loads[0].columns]
+    assert names.count("A") == 1
+    assert any("重复目标列" in w for w in spec.warnings)
 
 
 def test_ddl_order_can_differ(tmp_path: Path) -> None:
