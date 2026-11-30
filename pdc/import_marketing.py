@@ -44,8 +44,8 @@ DM_SHEET = "EID to DM - Dim, Fact name"
 DDL_SHEET = "DDL"
 
 ALLOWED_TYPES = {
-    "INTEGER", "BIGINT", "STRING", "VARCHAR", "DECIMAL", "NUMERIC",
-    "DATE", "TIMESTAMP", "BOOLEAN",
+    "INTEGER", "BIGINT", "STRING", "VARCHAR", "CHARACTER", "CHAR", "NCHAR",
+    "NVARCHAR", "DECIMAL", "NUMERIC", "DATE", "TIMESTAMP", "BOOLEAN",
 }
 
 # 文档里的 SQL 类型 -> 项目里的 Spark 类型。
@@ -55,6 +55,10 @@ TYPE_MAP = {
     "BIGINT": "LongType",
     "STRING": "StringType",
     "VARCHAR": "StringType",
+    "CHARACTER": "StringType",
+    "CHAR": "StringType",
+    "NCHAR": "StringType",
+    "NVARCHAR": "StringType",
     "DECIMAL": "DecimalType",
     "NUMERIC": "DecimalType",
     "DATE": "DateType",
@@ -115,10 +119,20 @@ def merge_renames(transforms: list[SpecTransform]) -> list[SpecTransform]:
     return out
 
 
+def _find_prefix(wb, prefix: str) -> str:
+    """按前缀找表。真实文档里表名会带后缀，也可能不带。
+
+    `Source to EID - Dim, Fact name` 和 `Source to EID` 是同一种模板。
+    """
+    for name in wb.sheetnames:
+        if str(name).strip().startswith(prefix):
+            return str(name)
+    return ""
+
+
 def detect(wb) -> bool:
     """按表名判断是不是这一类模板。不猜内容。"""
-    names = set(wb.sheetnames)
-    return SOURCE_SHEET in names and DM_SHEET in names
+    return bool(_find_prefix(wb, "Source to EID") and _find_prefix(wb, "EID to DM"))
 
 
 def normalize(text: object) -> str:
@@ -239,17 +253,25 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
 
         warnings: list[str] = []
 
-        # ---------- DDL：权威 schema ----------
-        ddl_rows = _sheet_rows(wb, DDL_SHEET) if DDL_SHEET in wb.sheetnames else []
-        if not ddl_rows:
-            raise SpecReadError("缺 DDL 表，无法确定目标表结构")
-        ddl_text = "\n".join(str(r[0]) for r in ddl_rows if r and r[0])
-        table_full, ddl_cols = parse_ddl(ddl_text)
-        table_name = table_full.split(".")[-1]
+        src_sheet = _find_prefix(wb, "Source to EID") or SOURCE_SHEET
+        dm_sheet = _find_prefix(wb, "EID to DM") or DM_SHEET
+        ddl_sheet = _find_prefix(wb, "DDL")
+
+        # ---------- DDL：权威 schema（可选） ----------
+        ddl_cols: list[tuple[str, str, bool]] = []
+        table_name = ""
+        if ddl_sheet:
+            ddl_rows = _sheet_rows(wb, ddl_sheet)
+            if ddl_rows:
+                ddl_text = "\n".join(str(r[0]) for r in ddl_rows if r and r[0])
+                table_full, ddl_cols = parse_ddl(ddl_text)
+                table_name = table_full.split(".")[-1]
+        if not ddl_cols:
+            warnings.append("没有 DDL 表：列契约只做类型和重名校验")
 
         # ---------- 两张映射表 ----------
-        src_rows = _sheet_rows(wb, SOURCE_SHEET)
-        dm_rows = _sheet_rows(wb, DM_SHEET)
+        src_rows = _sheet_rows(wb, src_sheet)
+        dm_rows = _sheet_rows(wb, dm_sheet)
         if len(src_rows) < 2 or len(dm_rows) < 2:
             raise SpecReadError("映射表是空的")
 
@@ -278,15 +300,30 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
             dm_targets.append(str(target).strip())
 
         # ---------- 第一道闸：DDL 和 DM 目标列必须一致 ----------
-        ddl_names = [c[0] for c in ddl_cols]
-        if ddl_names != dm_targets:
-            only_ddl = [c for c in ddl_names if c not in set(dm_targets)]
-            only_sheet = [c for c in dm_targets if c not in set(ddl_names)]
-            raise SpecReadError(
-                f"DDL 和 EID to DM 表对不上：DDL 多 {only_ddl}，表格多 {only_sheet}"
-            )
-        for name, dtype, nullable in ddl_cols:
-            dm_columns.append(_to_column(name, dtype, nullable))
+        if ddl_cols:
+            ddl_names = [c[0] for c in ddl_cols]
+            # 按集合比，不按顺序：同一组列，表里和 DDL 里的顺序可能不同。
+            # 顺序以 DDL 为准。之前用 list 比较，顺序不同会报"多 []、多 []"。
+            if set(ddl_names) != set(dm_targets):
+                only_ddl = [c for c in ddl_names if c not in set(dm_targets)]
+                only_sheet = [c for c in dm_targets if c not in set(ddl_names)]
+                raise SpecReadError(
+                    f"DDL 和 EID to DM 表对不上：DDL 多 {only_ddl}，表格多 {only_sheet}"
+                )
+            for name, dtype, nullable in ddl_cols:
+                dm_columns.append(_to_column(name, dtype, nullable))
+        else:
+            for row in dm_rows[1:]:
+                target = _cell(row, dm_idx, "Target Column")
+                if not target:
+                    continue
+                dm_columns.append(
+                    _to_column(
+                        str(target).strip(),
+                        str(_cell(row, dm_idx, "Column Type") or ""),
+                        normalize(_cell(row, dm_idx, "Null")) != "n",
+                    )
+                )
 
         # ---------- 第二道闸：下游引用的列必须来自上游产出 ----------
         referenced = {
@@ -375,6 +412,10 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
                 f"{len(unknown)} 条变换无法翻译，已跳过（需人工确认）：" + "；".join(names[:5])
             )
 
+        if not table_name:
+            # 没有 DDL 时用文件名兜底：EPMC-30107-DIM_XXX -> DIM_XXX
+            stem = re.sub(r"^EPMC-\d+[-_]", "", p.stem, flags=re.IGNORECASE)
+            table_name = re.sub(r"[^A-Za-z0-9]+", "_", stem).strip("_").upper()
         pipeline = re.sub(r"[^a-z0-9]+", "-", table_name.lower()).strip("-")
         eid_table = f"{table_name}_EID"
 
@@ -422,7 +463,11 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
 
         return DesignSpec(
             pipeline=pipeline,
-            kind="FactPipeline",
+            kind=(
+                "DimensionPipeline"
+                if table_name.upper().startswith("DIM_")
+                else "FactPipeline"
+            ),
             owner="",
             sizing="M",
             jobs=("eid", "dm"),

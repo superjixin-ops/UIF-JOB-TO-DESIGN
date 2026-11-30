@@ -65,34 +65,47 @@ def test_parse_ddl_ignores_trailing_statements():
 
 
 # ---------------------------------------------------------------- 端到端
-def _make_workbook(path: Path, *, ddl_col: str = "B") -> None:
+def _make_workbook(
+    path: Path,
+    *,
+    ddl_col: str = "B",
+    table: str = "S.T",
+    with_ddl: bool = True,
+    suffix: bool = True,
+    a_type: str = "INTEGER",
+    ddl_order: tuple[str, str] = ("A", "B"),
+) -> None:
     wb = Workbook()
 
     ws = wb.active
-    ws.title = "Source to EID - Dim, Fact name"
+    ws.title = "Source to EID - Dim, Fact name" if suffix else "Source to EID"
     ws.append([
         "Source", "Source Columns", "Transformation 1", "Intermediate Result 1",
         "Transformation 2", "Target Column", "Column Type", "Length", "Null", "Example", "Target",
     ])
-    ws.append(["sys", "a", "Simple Movement", "", "", "A", "INTEGER", "", "N", "1", ""])
+    ws.append(["sys", "a", "Simple Movement", "", "", "A", a_type, "", "N", "1", ""])
     ws.append(["sys", "b", "Simple Movement and Lookup from DIM.CODE", "", "", "B", "STRING", "", "Y", "x", ""])
 
-    ws2 = wb.create_sheet("EID to DM - Dim, Fact name")
+    ws2 = wb.create_sheet("EID to DM - Dim, Fact name" if suffix else "EID to DM")
     ws2.append([
         "EID Source", "Source Columns", "Transformation 1", "Intermediate Result 1",
         "Transformation 2", "Target Column", "Column Type", "Length", "Null",
         "Example", "Business Description", "Target",
     ])
-    ws2.append(["eid", "A", "Simple movement", "", "", "A", "INTEGER", "", "N", "1", "", ""])
+    ws2.append(["eid", "A", "Simple movement", "", "", "A", a_type, "", "N", "1", "", ""])
     ws2.append(["eid", "B", "Simple movement", "", "", ddl_col, "STRING", "", "Y", "x", "", ""])
 
-    ws3 = wb.create_sheet("DDL")
-    ws3["A1"] = (
-        "CREATE TABLE S.T (\n"
-        "  A INTEGER NOT NULL,\n"
-        "  B STRING\n"
-        ");\n"
-    )
+    if with_ddl:
+        lines = {
+            "A": f"  A {a_type} NOT NULL",
+            "B": "  B STRING",
+        }
+        ws3 = wb.create_sheet("DDL")
+        ws3["A1"] = (
+            f"CREATE TABLE {table} (\n"
+            + ",\n".join(lines[c] for c in ddl_order)
+            + "\n);\n"
+        )
 
     wb.save(path)
 
@@ -120,6 +133,33 @@ def test_parse_marketing_workbook(tmp_path: Path) -> None:
     assert {t.transform_type for t in spec.transforms} == {"JoinByExpression"}
     # load 的 query 不能为空，否则解析器会把整个 load 丢掉
     assert all(l.query for l in spec.loads)
+
+
+def test_character_type_is_accepted(tmp_path: Path) -> None:
+    """真实文档里有 CHARACTER(10)，不能因为类型不在枚举里就拒读。"""
+    p = tmp_path / "c.xlsm"
+    _make_workbook(p, a_type="CHARACTER(10)")
+    spec = read_design(p)
+    assert spec.loads[0].columns[0].data_type == "StringType"
+
+
+def test_ddl_order_can_differ(tmp_path: Path) -> None:
+    """同一组列，DDL 和表格顺序不同是合法的。按集合比，不按列表比。"""
+    p = tmp_path / "o.xlsm"
+    _make_workbook(p, ddl_order=("B", "A"))
+    spec = read_design(p)
+    # 顺序以 DDL 为准
+    assert [c.name for c in spec.loads[1].columns] == ["B", "A"]
+
+
+def test_no_ddl_variant(tmp_path: Path) -> None:
+    """没有 DDL、表名不带后缀的变体：列契约降级为弱校验。"""
+    p = tmp_path / "EPMC-1-DIM_X.xlsm"
+    _make_workbook(p, table="S.DIM_X", with_ddl=False, suffix=False)
+    spec = read_design(p)
+    assert spec.kind == "DimensionPipeline"
+    assert spec.pipeline == "dim-x"
+    assert any("没有 DDL" in w for w in spec.warnings)
 
 
 def test_ddl_mismatch_raises(tmp_path: Path) -> None:
