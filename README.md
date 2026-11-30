@@ -8,7 +8,7 @@
 |---|---|
 | 仓库 | [superjixin-ops/UIF-JOB-TO-DESIGN](https://github.com/superjixin-ops/UIF-JOB-TO-DESIGN) |
 | 在线演示 | `https://3eea34987613e6.app.lhr.life`（临时隧道，token `demo-token`） |
-| 规模 | **408 测试通过 / 1 跳过** · 55 模块 · 14,698 行主代码 + 5,577 行测试 · mypy 0 错误 · 覆盖率 79% |
+| 规模 | **414 测试通过 / 1 跳过** · 55 模块 · 15,048 行主代码 + 5,671 行测试 · mypy 0 错误 · 覆盖率 79% |
 | 效果 | 设计文档 **4 小时 → 13 秒**；反向生成 **留一法 12/12 通过**，平均 1.92 轮、单条约 5.6 万 token；**模板家族 71 个变换 0 token**；设计文档零丢字段；143 个键值与源文件零差异 |
 | 技术栈 | Python 3.12 · FastAPI · asyncio · SQLite · LangGraph · LangChain · MCP · pgvector |
 | 只看结论 | [一页纸](docs/one-pager.md)——3 个数字、3 句话、5 个边界，无代码 |
@@ -138,9 +138,20 @@ uv run pdc catalog prefer SelectDistinct,DropDupes
 | `--engine model` | 一整份 YAML | 小文档、快速草稿 |
 | `--engine stepwise` | 一次 1–3 个变换 | 大文档、需要即时反馈 |
 
-`stepwise` 的工具：`add_job` / `add_extract` / `add_transforms` /
+`stepwise` 的工具：`set_plan` / `add_job` / `add_extract` / `add_transforms` /
 `set_load` / `type_info` / `state` / `check` / `finish`。
 模型仍然做所有决策；harness 只维护状态、逐参数校验、装配 YAML。
+
+**先计划，再执行**：`set_plan` 要求每个目标列、每个辅助数据源、每个 job
+各一条任务。漏项会被拒绝；`finish` 要求计划全部完成。
+没有这一步，模型写到 23 步觉得“列都提到了”就收工。
+
+本机 OpenCode 模型（不经过外部 key）：
+
+```bash
+uv run pdc build <design.xlsx> --engine stepwise \
+  --model opencode-go/deepseek-v4.1-flash
+```
 
 `finish` 会拒绝：空 job、没 `set_load`、目标列没出现在任何变换里。
 它挡不住“写得浅”——这一点在下面写清楚了。
@@ -290,7 +301,7 @@ pdc/
 ops/       告警规则 + 检查脚本
 eval/      四指标评测 + 审计 golden set + 反向生成留一法 + 逐键保真审计
 rag/       检索评测（样例语料可复现）、α 扫描、A/B、引用分析
-tests/     409 个用例（408 通过 / 1 跳过）
+tests/     415 个用例（414 通过 / 1 跳过）
 loadtest/  并发压测
 samples/   虚构样例数据（可公开）
 scripts/   本地启动 + 隧道 + 语料结构统计
