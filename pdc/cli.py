@@ -329,27 +329,109 @@ def cmd_agent(args: argparse.Namespace) -> int:
     return 0 if not result.issues else 1
 
 
-def cmd_build(args: argparse.Namespace) -> int:
-    """设计文档 -> YAML。
-
-    两条路，按输入形态自动选：
-
-        认识的模板家族   确定性计划器生成（pdc/plan.py），不调模型
-        不认识           模型写，校验器判（pdc/yamlgen.py）
-
-    为什么不是"全部交给模型"：
-        模板家族内的顺序和参数是编译，不是翻译。模型每轮都会漏掉
-        不同的十步，而漏掉的那一步校验器看不出来（参数为空也合法）。
-        为什么不是"全部确定性"：
-        文档里的长段落（打分规则、哈希口径）必须理解，那是模型的工作。
-        所以是"确定性优先，模型兜底"，不是二选一。
-    """
-    from pdc.design_reader import SpecReadError, read_design
+def _build_with_plan(spec, req, out_dir: Path, *, mode: str = "plan") -> int:
+    """确定性编译器。只在显式 plan 或兜底时用。"""
     from pdc.parser import parse_pipeline
     from pdc.plan import compile_spec
     from pdc.spec_validator import validate_text
+
+    compiled = compile_spec(spec)
+    if compiled is None:
+        print("这份文档没有可用的确定性计划器", file=sys.stderr)
+        return 2
+
+    text, stats = compiled
+    issues = [i for i in validate_text(text) if i.severity == "error"]
+    if issues:
+        print("❌ 计划器产物未通过结构校验（这是代码缺陷，不是文档问题）：", file=sys.stderr)
+        for i in issues:
+            print(f"  [{i.code}] {i.message}", file=sys.stderr)
+        return 1
+
+    target = out_dir / f"{req.pipeline}.yaml"
+    target.write_text(text, encoding="utf-8")
+
+    catalog_issues = stats.get("catalog_issues") or []
+    if catalog_issues:
+        print(json.dumps({
+            "status": "failed",
+            **stats,
+            "engine": mode,
+            "catalog_violations": catalog_issues,
+        }, ensure_ascii=False, indent=2))
+        print(f"\n❌ 产物未通过字典校验（编译器 bug），保留在 {target}", file=sys.stderr)
+        return 1
+
+    facts = parse_pipeline(target)
+    violations = req.ground(facts)
+    blocking = [v for v in violations if v.severity == "error"]
+    grounding = max(0.0, 1.0 - len(blocking) / max(req.item_count, 1))
+    print(json.dumps({
+        "status": "passed" if not blocking else "failed",
+        **stats,
+        "engine": mode,
+        "grounding": round(grounding, 4),
+        "violations": [v.to_dict() for v in blocking],
+    }, ensure_ascii=False, indent=2))
+    if blocking:
+        print(f"\n❌ 弱契约未通过，产物保留在 {target}", file=sys.stderr)
+        return 1
+
+    print(f"\n✅ 校验通过，产物: {target}")
+    print(f"   下一步: uv run pdc parse {target}")
+    return 0
+
+
+def _build_with_stepwise(llm, req, spec, out_dir: Path, args: argparse.Namespace) -> dict:
+    from pdc.stepwise import run_stepwise
     from pdc.trace import Tracer
-    from pdc.yamlgen import requirement_from_design, requirement_from_text, run_build
+
+    tracer = Tracer(path=out_dir / f"{req.pipeline}-stepwise-trace.jsonl")
+    return run_stepwise(
+        llm,
+        req,
+        spec,
+        out_dir=out_dir,
+        max_steps=args.max_rounds * 6,
+        budget=args.budget or None,
+        tracer=tracer,
+    )
+
+
+def _build_with_model(llm, req, out_dir: Path, args: argparse.Namespace):
+    from pdc.trace import Tracer
+    from pdc.yamlgen import run_build
+
+    tracer = Tracer(path=out_dir / f"{req.pipeline}-build-trace.jsonl")
+    result = run_build(
+        llm,
+        req,
+        max_rounds=args.max_rounds,
+        out_dir=out_dir,
+        examples_dir=Path(args.examples) if args.examples else None,
+        tracer=tracer,
+        budget=args.budget or None,
+    )
+    return result, tracer
+
+
+def cmd_build(args: argparse.Namespace) -> int:
+    """设计文档 -> YAML。
+
+    模型是主路径，编译器只兜底：
+
+        auto      stepwise -> 一次性模型 -> 编译器（标记 plan_fallback）
+        stepwise  只用逐步 agent
+        model     只用一次性生成
+        plan      只用确定性编译器（离线 / 回归测试）
+
+    为什么这样排：
+        用户要的是"模型生成"，不是"模板渲染"。
+        模型的产物过不了三层检查时，才退回编译器，保证至少有一份可用的。
+        兜底必须标记出来，不能让人以为是模型写的。
+    """
+    from pdc.design_reader import SpecReadError, read_design
+    from pdc.yamlgen import requirement_from_design, requirement_from_text
 
     source = Path(args.source)
     if not source.exists():
@@ -360,10 +442,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # 读文档时可能要用模型翻译长段落的变换说明，所以先把模型建好。
-    # 没有 key 也能读，只是长段落会被跳过（--dry-run 用得上）。
     llm = None
     if args.model.startswith("opencode"):
-        # 走本机 OpenCode CLI，不需要外部 key。
         llm = _make_llm(args.model, "")
     elif os.getenv("OPENAI_API_KEY") or os.getenv("DEEPSEEK_API_KEY"):
         llm = _make_llm(args.model, getattr(args, "route", ""))
@@ -391,108 +471,57 @@ def cmd_build(args: argparse.Namespace) -> int:
         print(req.prompt)
         return 0
 
-    # ---------- 确定性路径 ----------
-    # 只有 auto 才走编译器；显式选 model / stepwise 就交给模型。
-    compiled = (
-        compile_spec(spec)
-        if (spec is not None and args.engine == "auto")
-        else None
-    )
-    if compiled is not None:
-        text, plan_stats = compiled
-        issues = [i for i in validate_text(text) if i.severity == "error"]
-        if issues:
-            # 确定性产物过不了自己的校验器，是编译器的 bug，不是输入的问题。
-            # 不退回模型——那会把 bug 藏起来，让它变成"偶发质量波动"。
-            print("❌ 计划器产物未通过结构校验（这是代码缺陷，不是文档问题）：", file=sys.stderr)
-            for i in issues:
-                print(f"  [{i.code}] {i.message}", file=sys.stderr)
-            return 1
-
-        target = out_dir / f"{req.pipeline}.yaml"
-        target.write_text(text, encoding="utf-8")
-
-        # 参数级校验：结构合法不等于参数合法。
-        # 这里拦的是"少了必填参数"这种运行时才会炸的错。
-        catalog_issues = plan_stats.get("catalog_issues") or []
-        if catalog_issues:
-            print(json.dumps({
-                "status": "failed",
-                **plan_stats,
-                "catalog_violations": catalog_issues,
-            }, ensure_ascii=False, indent=2))
-            print(f"\n❌ 产物未通过字典校验（编译器 bug），保留在 {target}", file=sys.stderr)
-            return 1
-
-        facts = parse_pipeline(target)
-        violations = req.ground(facts)
-        blocking = [v for v in violations if v.severity == "error"]
-        grounding = max(0.0, 1.0 - len(blocking) / max(req.item_count, 1))
-        print(json.dumps({
-            "status": "passed" if not blocking else "failed",
-            **plan_stats,
-            "grounding": round(grounding, 4),
-            "violations": [v.to_dict() for v in blocking],
-        }, ensure_ascii=False, indent=2))
-        if blocking:
-            print(f"\n❌ 弱契约未通过，产物保留在 {target}", file=sys.stderr)
-            return 1
-        print(f"\n✅ 校验通过，产物: {target}")
-        print(f"   下一步: uv run pdc parse {target}")
-        return 0
-
-    # ---------- 逐步 agent 路径 ----------
-    if args.engine == "stepwise" and spec is not None:
-        if llm is None:
-            print("stepwise 模式需要模型，设置 OPENAI_API_KEY 后重试", file=sys.stderr)
+    # ---------- 显式选择 ----------
+    if args.engine == "plan":
+        if spec is None:
+            print("plan 模式需要结构化设计文档（.xlsx/.xlsm）", file=sys.stderr)
             return 2
-        from pdc.stepwise import run_stepwise
+        return _build_with_plan(spec, req, out_dir)
 
-        tracer = Tracer(path=out_dir / f"{req.pipeline}-stepwise-trace.jsonl")
-        step_result = run_stepwise(
-            llm,
-            req,
-            spec,
-            out_dir=out_dir,
-            max_steps=args.max_rounds * 6,
-            budget=args.budget or None,
-            tracer=tracer,
-        )
-        print(json.dumps(step_result, ensure_ascii=False, indent=2))
-        return 0 if step_result.get("status") == "passed" else 1
+    if args.engine == "stepwise":
+        if llm is None or spec is None:
+            print("stepwise 需要模型和结构化文档", file=sys.stderr)
+            return 2
+        result = _build_with_stepwise(llm, req, spec, out_dir, args)
+        print(json.dumps({"engine": "stepwise", **result}, ensure_ascii=False, indent=2))
+        return 0 if result.get("status") == "passed" else 1
 
-    # ---------- 模型路径 ----------
-    if llm is None:
-        print(
-            "这份文档不属于已知模板家族，生成 YAML 需要模型。\n"
-            "设置 OPENAI_API_KEY（或 DEEPSEEK_API_KEY）后重试；只看需求用 --dry-run。",
-            file=sys.stderr,
-        )
+    if args.engine == "model":
+        if llm is None:
+            print("model 模式需要模型，设置 OPENAI_API_KEY 后重试", file=sys.stderr)
+            return 2
+        result, tracer = _build_with_model(llm, req, out_dir, args)
+        print(json.dumps({"engine": "model", **result.to_dict()}, ensure_ascii=False, indent=2))
+        print("\n--- trace ---")
+        print(json.dumps(tracer.stats(), ensure_ascii=False, indent=2))
+        if result.passed:
+            print(f"\n✅ 校验通过，产物: {result.yaml_path}")
+            return 0
+        print(f"\n❌ 未通过（{result.rounds} 轮）。草稿保留在 {result.yaml_path or '无'}。")
+        return 1
+
+    # ---------- auto：模型优先，编译器兜底 ----------
+    if llm is None or spec is None:
+        if spec is not None:
+            print("[build] 没有模型，回退编译器（兜底产物，标记 plan_fallback）")
+            return _build_with_plan(spec, req, out_dir, mode="plan_fallback")
+        print("没有模型，自由文本模式无法生成", file=sys.stderr)
         return 2
-    tracer = Tracer(path=out_dir / f"{req.pipeline}-build-trace.jsonl")
 
-    result = run_build(
-        llm,
-        req,
-        max_rounds=args.max_rounds,
-        out_dir=out_dir,
-        examples_dir=Path(args.examples) if args.examples else None,
-        tracer=tracer,
-        budget=args.budget or None,
-    )
-
-    print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
-    print("\n--- trace ---")
-    print(json.dumps(tracer.stats(), ensure_ascii=False, indent=2))
-
-    if result.passed:
-        print(f"\n✅ 校验通过，产物: {result.yaml_path}")
-        print(f"   下一步: uv run pdc parse {result.yaml_path}")
+    step = _build_with_stepwise(llm, req, spec, out_dir, args)
+    print(json.dumps({"engine": "stepwise", **step}, ensure_ascii=False, indent=2))
+    if step.get("status") == "passed":
         return 0
 
-    print(f"\n❌ 未通过（{result.rounds} 轮）。草稿保留在 {result.yaml_path or '无'}，未交付。")
-    return 1
+    print("[build] stepwise 未通过，尝试一次性生成")
+    result, tracer = _build_with_model(llm, req, out_dir, args)
+    print(json.dumps({"engine": "model", **result.to_dict()}, ensure_ascii=False, indent=2))
+    if result.passed:
+        print(f"\n✅ 一次性生成通过，产物: {result.yaml_path}")
+        return 0
 
+    print("[build] 两条模型路径都没过，回退编译器（兜底产物，标记 plan_fallback）")
+    return _build_with_plan(spec, req, out_dir, mode="plan_fallback")
 
 def cmd_index(args: argparse.Namespace) -> int:
     from pdc.search import build, update
@@ -847,8 +876,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--out", default=str(DEFAULT_OUT))
     b.add_argument("--model", default="deepseek-flash")
     b.add_argument(
-        "--engine", choices=["auto", "model", "stepwise"], default="auto",
-        help="auto=认识的家族用计划器，其余用模型；model=一次性生成；stepwise=逐步工具调用",
+        "--engine", choices=["auto", "stepwise", "model", "plan"], default="auto",
+        help="auto=模型优先、编译器兜底；stepwise=逐步；model=一次性；plan=只用编译器",
     )
     b.add_argument("--max-rounds", type=int, default=8)
     b.add_argument("--budget", type=int, default=0, help="token 预算，0 表示不限")

@@ -54,7 +54,7 @@
 # 1) YAML -> 设计文档
 uv run pdc design samples/pipelines/fact-order-fulfillment.yaml
 
-# 2) 设计文档 -> YAML（认识的模板家族走计划器，0 token；其余走模型）
+# 2) 设计文档 -> YAML（默认模型；模型失败回退编译器）
 uv run pdc build out/fact-order-fulfillment-design.xlsx
 
 # 3) 验证产物真的能用
@@ -135,8 +135,10 @@ uv run pdc catalog prefer SelectDistinct,DropDupes
 
 | 引擎 | 工作单位 | 适用 |
 |---|---|---|
-| `--engine model` | 一整份 YAML | 小文档、快速草稿 |
+| `--engine auto` | stepwise → model → plan | 默认 |
 | `--engine stepwise` | 一次 1–3 个变换 | 大文档、需要即时反馈 |
+| `--engine model` | 一整份 YAML | 小文档、快速草稿 |
+| `--engine plan` | 编译器 | 离线 / 回归 |
 
 `stepwise` 的工具：`set_plan` / `add_job` / `add_extract` / `add_transforms` /
 `set_load` / `type_info` / `state` / `check` / `finish`。
@@ -172,7 +174,7 @@ uv run pdc catalog prefer SelectDistinct,DropDupes
 schema 同样逐列一致。告警是 Lookup 的语义歧义：文档写 `PERIOD.DATE`，
 目标列却是 `..._KEY`——编译器按字面 join，并明确标出来让人确认。
 
-**三表模板默认走编译器；模型只处理编译器不认识的文档。**
+**默认走模型；`--engine plan` 才用编译器。模型过不了三层检查时，编译器兜底，产物标记 `plan_fallback`。**
 
 本机 OpenCode 模型（不经过外部 key）：
 

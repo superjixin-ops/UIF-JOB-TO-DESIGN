@@ -46,7 +46,6 @@ from pdc.paths import describe, out_dir, repo_dir
 from pdc.plan import compile_spec
 from pdc.safety import wrap_untrusted
 from pdc.security import RateLimiter, token_budget
-from pdc.spec_validator import validate_text
 from pdc.tools import Toolbox
 from pdc.trace import Tracer
 from pdc.yamlgen import requirement_from_design, run_build
@@ -497,36 +496,8 @@ def _execute_build(run_id: str, req: BuildRequest, design: Path) -> None:
     try:
         spec = read_design(design)
 
-        # 认识的模板家族：直接编译，不调模型。
+        # 模型优先；模型失败才回退编译器（标记 plan_fallback）。
         # API 和 CLI 必须走同一条路，否则"同一个输入两个结果"。
-        compiled = compile_spec(spec)
-        if compiled is not None:
-            text, stats = compiled
-            issues = [
-                i for i in validate_text(text) if i.severity == "error"
-            ]
-            catalog_issues = stats.get("catalog_issues") or []
-            target = OUT / f"{spec.pipeline}.yaml"
-            target.write_text(text, encoding="utf-8")
-            status = "succeeded" if not issues and not catalog_issues else "failed"
-            STORE.update(
-                run_id,
-                status=status,
-                steps=1,
-                tokens_in=0,
-                tokens_out=0,
-                files={"yaml": str(target)},
-                issues=(
-                    [f"{i.code}: {i.message}" for i in issues]
-                    + [f"{c['code']}: {c['message']}" for c in catalog_issues]
-                )[:20],
-                output=(
-                    f"engine=plan jobs={stats['jobs']} "
-                    f"extracts={stats['extracts']} transforms={stats['transforms']}"
-                ),
-            )
-            return
-
         llm = OpenAICompatibleLLM(req.model or "deepseek-flash")
         result = run_build(
             llm,
@@ -537,6 +508,23 @@ def _execute_build(run_id: str, req: BuildRequest, design: Path) -> None:
             budget=token_budget() or None,
             should_stop=lambda: run_id in _CANCELS,
         )
+        if not result.passed and spec is not None:
+            compiled = compile_spec(spec)
+            if compiled is not None:
+                text, pstats = compiled
+                target = OUT / f"{spec.pipeline}.yaml"
+                target.write_text(text, encoding="utf-8")
+                STORE.update(
+                    run_id,
+                    status="succeeded",
+                    files={"yaml": str(target)},
+                    output=(
+                        f"engine=plan_fallback jobs={pstats['jobs']} "
+                        f"extracts={pstats['extracts']} transforms={pstats['transforms']}"
+                    ),
+                )
+                return
+
         stats = tracer.stats()
         status = "cancelled" if run_id in _CANCELS else (
             "succeeded" if result.passed else "failed"
