@@ -339,3 +339,63 @@ class TestDepth:
                 }],
             })
         assert b._progress()["columns_underbuilt_count"] == 0
+
+
+class TestParamGuard:
+    def _ready(self, tmp_path, catalog=None):
+        b = _builder(tmp_path, catalog)
+        b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "rename"},
+            {"job": "eid", "op": "build"},
+        ]})
+        b.call("add_job", {"jobType": "eid"})
+        b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+        return b
+
+    def test_unknown_param_rejected_at_add_time(self, tmp_path) -> None:
+        # 实测模型给 UniqueID 写了 outputColumn；等 check 再报就晚了，
+        # 它没有改/删的工具，只能反复 finish。
+        catalog = {
+            "transforms": {
+                "UniqueID": {
+                    "count": 10,
+                    "params": {
+                        "columns": {"trust": "required", "rate": 1.0},
+                        "mode": {"trust": "conventional", "rate": 0.9},
+                    },
+                    "samples": [],
+                }
+            }
+        }
+        b = self._ready(tmp_path, catalog)
+        res = b.call("add_transforms", {
+            "job": "eid",
+            "steps": [{
+                "transformType": "UniqueID",
+                "objectNames": ["SRC"],
+                "aliasResult": "SRC",
+                "params": {"columns": ["X"], "outputColumn": "Y"},
+            }],
+        })
+        assert res["added"] == 0
+        assert "未知参数" in res["rejected"][0]
+        assert "outputColumn" in res["rejected"][0]
+
+    def test_remove_transform_recovers(self, tmp_path) -> None:
+        b = self._ready(tmp_path)
+        b.call("add_transforms", {
+            "job": "eid",
+            "steps": [{
+                "transformType": "Trim",
+                "objectNames": ["SRC"],
+                "aliasResult": "SRC",
+                "params": {"columns": ["X"]},
+            }],
+        })
+        res = b.call("remove_transform", {"job": "eid", "index": 1})
+        assert res["removed"] == "Trim"
+        assert res["transforms"] == 0
+
+    def test_remove_transform_index_bounds(self, tmp_path) -> None:
+        b = self._ready(tmp_path)
+        assert "越界" in b.call("remove_transform", {"job": "eid", "index": 1})["error"]

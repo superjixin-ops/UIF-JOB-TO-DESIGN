@@ -148,6 +148,12 @@ TOOLS = [
         ["job", "steps"],
     ),
     _tool(
+        "remove_transform",
+        "删掉一个变换（index 从 1 开始）。加错了用它回滚，不要反复 finish。",
+        {"job": {"type": "string"}, "index": {"type": "integer"}},
+        ["job", "index"],
+    ),
+    _tool(
         "set_load",
         "设置落地。schema 由文档契约自动带，不需要你写列。",
         {
@@ -235,6 +241,7 @@ class Builder:
             "add_job",
             "add_extract",
             "add_transforms",
+            "remove_transform",
             "remove_job",
             "set_load",
             "finish",
@@ -475,6 +482,16 @@ class Builder:
                 if missing:
                     rejected.append(f"{ttype}: 缺必填参数 {missing}")
                     continue
+                allowed = set(card.get("params") or {}) | {
+                    "objectNames",
+                    "aliasResult",
+                }
+                unknown = [k for k in params if k not in allowed]
+                if unknown:
+                    rejected.append(
+                        f"{ttype}: 未知参数 {unknown}；可用 {sorted(allowed)}"
+                    )
+                    continue
 
             item: dict[str, Any] = {"transformType": ttype, "objectNames": objects}
             item.update(params)
@@ -488,6 +505,18 @@ class Builder:
             "rejected": rejected,
             "transforms": len(st.transforms),
             **progress,
+        }
+
+    def _tool_remove_transform(self, job: str, index: int) -> dict:
+        st = self.jobs.get(job)
+        if st is None:
+            return {"error": f"没有 job {job}"}
+        if index < 1 or index > len(st.transforms):
+            return {"error": f"index 越界：1..{len(st.transforms)}"}
+        removed = st.transforms.pop(index - 1)
+        return {
+            "removed": removed.get("transformType"),
+            "transforms": len(st.transforms),
         }
 
     def _tool_set_load(
