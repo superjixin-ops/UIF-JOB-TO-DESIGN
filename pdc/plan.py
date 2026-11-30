@@ -804,6 +804,7 @@ def compile_spec(spec: DesignSpec) -> tuple[str, dict[str, Any]] | None:
     """
     from pdc import emit
     from pdc.catalog import check_text, fill_defaults, load_default
+    from pdc.coverage import check_text as coverage_text
 
     catalog = load_default()
     built = plan(spec, catalog)
@@ -815,7 +816,7 @@ def compile_spec(spec: DesignSpec) -> tuple[str, dict[str, Any]] | None:
         built, filled = fill_defaults(built, catalog)
 
     text = emit.dump(built)
-    issues = check_text(text, catalog)
+    issues = check_text(text, catalog) + coverage_text(text, strict=True)
     jobs = built["spec"]["jobs"]
     stats = {
         "engine": "plan",

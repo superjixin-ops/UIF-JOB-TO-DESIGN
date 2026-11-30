@@ -691,12 +691,14 @@ def cmd_catalog(args: argparse.Namespace) -> int:
         print(json.dumps(card, ensure_ascii=False, indent=2))
         return 0
 
+    from pdc.coverage import check as coverage_check
+
     try:
         facts = parse_pipeline(args.target)
     except PipelineParseError as exc:
         print(f"读不了 pipeline: {exc}", file=sys.stderr)
         return 2
-    issues = cat.check(facts, built)
+    issues = cat.check(facts, built) + coverage_check(facts, strict=args.strict)
     print(json.dumps([i.to_dict() for i in issues], ensure_ascii=False, indent=2))
     return 1 if issues else 0
 
@@ -882,6 +884,10 @@ def main(argv: list[str] | None = None) -> int:
     ca.add_argument("--html-dir", default="", help="docs 动作：抓下来的 HTML 目录")
     ca.add_argument("--out", default="out/catalog.json")
     ca.add_argument("--catalog", default="out/catalog.json")
+    ca.add_argument(
+        "--strict", action="store_true",
+        help="check：空 job 也算问题（生成期用；真实语料里直出 job 合法）",
+    )
     ca.set_defaults(func=cmd_catalog)
 
     bk = sub.add_parser("backup", help="备份 / 校验 / 恢复 SQLite")

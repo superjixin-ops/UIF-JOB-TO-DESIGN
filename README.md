@@ -8,7 +8,7 @@
 |---|---|
 | 仓库 | [superjixin-ops/UIF-JOB-TO-DESIGN](https://github.com/superjixin-ops/UIF-JOB-TO-DESIGN) |
 | 在线演示 | `https://3eea34987613e6.app.lhr.life`（临时隧道，token `demo-token`） |
-| 规模 | **394 测试通过 / 1 跳过** · 53 模块 · 13,894 行主代码 + 5,212 行测试 · mypy 0 错误 · 覆盖率 79% |
+| 规模 | **400 测试通过 / 1 跳过** · 54 模块 · 14,019 行主代码 + 5,371 行测试 · mypy 0 错误 · 覆盖率 79% |
 | 效果 | 设计文档 **4 小时 → 13 秒**；反向生成 **留一法 12/12 通过**，平均 1.92 轮、单条约 5.6 万 token；**模板家族 71 个变换 0 token**；设计文档零丢字段；143 个键值与源文件零差异 |
 | 技术栈 | Python 3.12 · FastAPI · asyncio · SQLite · LangGraph · LangChain · MCP · pgvector |
 | 只看结论 | [一页纸](docs/one-pager.md)——3 个数字、3 句话、5 个边界，无代码 |
@@ -115,6 +115,21 @@ uv run pdc catalog prefer SelectDistinct,DropDupes
 
 **为什么不是向量库**：这里的查询是精确的（"`Sort` 的参数形状"），
 一次哈希查找就够。向量只用于"这句话该归到哪个类型"，是另一层。
+
+**参数合法 ≠ 结构完整**：字典查的是“写出来的参数对不对”。
+一份只写了 19 步（该写 71 步）的产物，参数可以全部合法——
+实测模型就是这样：9 个数据源、19 个变换、字典 0 问题，
+但 4 个源一次都没被引用，第二个 job 一个变换都没有。
+
+所以还有一层 `coverage`：
+
+| 检查 | 含义 | 默认 |
+|---|---|---|
+| `C_UNUSED_EXTRACT` | 数据源没被任何变换（或 loadObject）引用 | 开 |
+| `C_EMPTY_JOB` | 有数据源、没有任何变换 | 只在 `--strict` 和生成期开 |
+
+真实语料里“直出 job”（extract → load，无变换）是合法模式，
+所以空 job 不能一刀切。生成期用 strict，语料检查用 lenient。
 
 **控制流三件事**：
 
@@ -235,6 +250,7 @@ pdc/
   emit.py                  计划 → YAML（纯函数）
   profiles.py              模板家族的连接约定（别名、路径、连接器、Join 方言）
   catalog.py               变换字典：语料用法 + 文档语义 + schema 合法性
+  coverage.py              结构覆盖：空 job、数据源没被引用
   yamlgen.py               模型写 YAML 的循环（不认识的文档走这里）
   agent.py                 ReAct 循环 + 预算 + 取消
   planner.py               Plan-and-Execute
@@ -259,7 +275,7 @@ pdc/
 ops/       告警规则 + 检查脚本
 eval/      四指标评测 + 审计 golden set + 反向生成留一法 + 逐键保真审计
 rag/       检索评测（样例语料可复现）、α 扫描、A/B、引用分析
-tests/     395 个用例（394 通过 / 1 跳过）
+tests/     401 个用例（400 通过 / 1 跳过）
 loadtest/  并发压测
 samples/   虚构样例数据（可公开）
 scripts/   本地启动 + 隧道 + 语料结构统计

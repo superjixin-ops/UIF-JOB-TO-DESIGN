@@ -273,7 +273,10 @@ class BuildTools:
                 # 字典存在时才跑；公开仓库没有内部语料，跳过。
                 from pdc.catalog import check as catalog_check
                 from pdc.catalog import load_default
+                from pdc.coverage import check as coverage_check
 
+                for ci in coverage_check(facts, strict=True):
+                    self.issues.append(Issue(ci.code, ci.message, ci.fix))
                 catalog = load_default()
                 if catalog:
                     for ci in catalog_check(facts, catalog):
