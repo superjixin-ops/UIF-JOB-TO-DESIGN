@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI Agent 基础概念 · 项目对照学习手册</title>
+<style>
+  @page { size: A4; margin: 17mm 15mm 17mm 15mm; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "PingFang SC", "Hiragino Sans GB", "Heiti SC", "Microsoft YaHei", sans-serif;
+    font-size: 10.5pt; line-height: 1.68; color: #1f2933;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  h1 { font-size: 25pt; line-height: 1.25; margin: 0 0 8px; letter-spacing: .5px; }
+  h2 { font-size: 16pt; margin: 26px 0 10px; padding-left: 10px; border-left: 5px solid #2563eb; page-break-after: avoid; }
+  h3 { font-size: 12.5pt; margin: 18px 0 6px; color: #0f172a; page-break-after: avoid; }
+  h4 { font-size: 11pt; margin: 14px 0 4px; color: #334155; page-break-after: avoid; }
+  p { margin: 6px 0; }
+  ul, ol { margin: 6px 0 6px 20px; padding: 0; }
+  li { margin: 3px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 9.3pt; page-break-inside: auto; }
+  tr { page-break-inside: avoid; }
+  th { background: #eef2f7; text-align: left; font-weight: 600; }
+  th, td { border: 1px solid #d7dee8; padding: 5px 7px; vertical-align: top; }
+  code { font-family: "SF Mono", Menlo, Consolas, monospace; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; font-size: 9pt; color: #0f172a; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 6px; font-size: 8.6pt; line-height: 1.55; page-break-inside: avoid; overflow: hidden; margin: 8px 0; }
+  pre code { background: none; color: inherit; padding: 0; font-size: inherit; }
+  .badge { display: inline-block; padding: 1.5px 8px; border-radius: 10px; font-size: 8.2pt; font-weight: 700; letter-spacing: .3px; }
+  .learn { background: #e5e7eb; color: #374151; }
+  .memo { background: #fee2e2; color: #b91c1c; }
+  .use { background: #dcfce7; color: #166534; }
+  .box { border: 1px solid #d7dee8; border-radius: 6px; padding: 9px 12px; margin: 9px 0; background: #fbfcfd; page-break-inside: avoid; }
+  .answer { background: #eff6ff; border-left: 4px solid #2563eb; padding: 8px 12px; margin: 8px 0; page-break-inside: avoid; }
+  .warn { background: #fff7ed; border-left: 4px solid #f97316; padding: 8px 12px; margin: 8px 0; page-break-inside: avoid; }
+  .story { background: #f5f3ff; border-left: 4px solid #7c3aed; padding: 8px 12px; margin: 8px 0; page-break-inside: avoid; }
+  .cover { height: 262mm; display: flex; flex-direction: column; justify-content: center; page-break-after: always; }
+  .cover .kicker { color: #2563eb; font-size: 11pt; font-weight: 700; letter-spacing: 2px; }
+  .cover .sub { font-size: 13pt; color: #475569; margin-top: 10px; }
+  .cover .meta { margin-top: 28px; color: #64748b; font-size: 9.5pt; line-height: 1.9; }
+  .cover .rule { width: 64px; height: 4px; background: #2563eb; margin: 20px 0; }
+  .page-break { page-break-before: always; }
+  .small { font-size: 9pt; color: #64748b; }
+  .center { text-align: center; }
+  .kpi { display: flex; gap: 8px; margin: 10px 0; }
+  .kpi div { flex: 1; border: 1px solid #d7dee8; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
+  .kpi b { display: block; font-size: 15pt; color: #2563eb; }
+  .kpi span { font-size: 8.5pt; color: #64748b; }
+  .five { counter-reset: item; }
+  .five .item { border: 1px solid #d7dee8; border-radius: 8px; padding: 10px 14px; margin: 9px 0; background: #fff; page-break-inside: avoid; }
+  .five .item b { color: #2563eb; }
+  .toc td { border: none; padding: 3px 0; }
+</style>
+</head>
+<body>
+
+<!-- ================= 封面 ================= -->
+<div class="cover">
+  <div class="kicker">PROJECT STUDY GUIDE</div>
+  <div class="rule"></div>
+  <h1>AI Agent 基础概念<br>项目对照学习手册</h1>
+  <div class="sub">01 基础概念 · 逐条对照 Pipeline Design Copilot</div>
+  <div class="meta">
+    适用：前端转 AI Agent 开发 · 已学完 Python 基础<br>
+    目标：分清「了解 / 背 / 用」，不再通读 405 页<br>
+    版本：v1.0 · 2026-11-30<br>
+    配套：<code>~/Desktop/Agent Learning/pipeline-copilot</code>
+  </div>
+</div>
+
+<!-- ================= 使用说明 ================= -->
+<h2>怎么用这份手册</h2>
+
+<p>这份手册只做一件事：把《AI Agent 面试全攻略》第 01 章拆成三类，并指到你项目里的具体位置。</p>
+
+<table>
+  <tr><th style="width:80px">标签</th><th>含义</th><th>要求</th></tr>
+  <tr><td><span class="badge learn">了解</span></td><td>知道是什么，能举一个例子</td><td>不背原文；面试问到能说 2 句</td></tr>
+  <tr><td><span class="badge memo">背</span></td><td>高频题，面试会直接问</td><td>必须脱口而出；整本只有 5 句</td></tr>
+  <tr><td><span class="badge use">用</span></td><td>你项目里真实用到</td><td>必须能指到文件 / 函数，并讲清为什么</td></tr>
+</table>
+
+<h3>每节 10 分钟的读法</h3>
+<ol>
+  <li><b>3 分钟</b>：看书里说了什么（本手册已压缩成 3–5 行）。</li>
+  <li><b>4 分钟</b>：打开对应代码，找到那几行，读一遍。</li>
+  <li><b>3 分钟</b>：合上手册，用自己的话写 3 句：是什么、项目里在哪、代价是什么。</li>
+</ol>
+
+<div class="warn">
+<b>不要做的事</b>：通读 405 页；背 Q&amp;A 原文；先啃 Transformer / RLHF；把书里的四类 Agent 当成互斥的“种类”。
+</div>
+
+<h3>你现在的项目一句话</h3>
+<div class="answer">
+一个双向的流水线设计工具：<b>YAML → 设计文档</b>是确定性代码；<b>设计文档 → YAML</b> 是“模型优先 + 三级兜底”。模型会写计划、调工具、过三层检查；过不了才退回编译器。
+</div>
+
+<div class="kpi">
+  <div><b>71</b><span>编译器生成的变换数</span></div>
+  <div><b>21</b><span>模型在复杂文档上的变换数</span></div>
+  <div><b>5/5</b><span>三表文档编译通过</span></div>
+  <div><b>435</b><span>测试通过</span></div>
+</div>
+
+<!-- ================= 项目地图 ================= -->
+<h2 class="page-break">项目地图：书里的概念落在哪</h2>
+
+<table>
+  <tr><th style="width:130px">层</th><th style="width:230px">文件</th><th>作用</th></tr>
+  <tr><td>逐步 Agent 循环</td><td><code>pdc/stepwise.py</code></td><td>计划 → 工具 → 状态 → 对账；本手册的主角</td></tr>
+  <tr><td>一次性生成</td><td><code>pdc/yamlgen.py</code></td><td>模型写整份 YAML，校验不过就退回错误清单</td></tr>
+  <tr><td>通用 ReAct</td><td><code>pdc/agent.py</code></td><td><code>run_agent</code>：工具调用循环 + 自检</td></tr>
+  <tr><td>结构裁判</td><td><code>pdc/spec_validator.py</code></td><td>能不能解析、字段齐不齐、命名/密钥</td></tr>
+  <tr><td>事实裁判</td><td><code>pdc/spec_grounding.py</code></td><td>列名/别名有没有编造；强/弱契约</td></tr>
+  <tr><td>变换字典</td><td><code>pdc/catalog.py</code></td><td>参数级 trust：required / conventional / conflict</td></tr>
+  <tr><td>结构覆盖</td><td><code>pdc/coverage.py</code></td><td>空 job、未引用数据源、假 join</td></tr>
+  <tr><td>编译器</td><td><code>pdc/plan.py</code> / <code>plan_three_table.py</code></td><td>已知家族 0 token；模型失败时兜底</td></tr>
+  <tr><td>记忆</td><td><code>pdc/memory.py</code></td><td>滑窗 + 摘要 + JSONL + 检索</td></tr>
+  <tr><td>检索</td><td><code>pdc/rag.py</code></td><td>BM25 + 向量 + 重排</td></tr>
+  <tr><td>多智能体</td><td><code>pdc/multiagent.py</code></td><td>Supervisor + Worker，工具白名单</td></tr>
+  <tr><td>工程</td><td><code>api.py</code> / <code>auth.py</code> / <code>security.py</code> / <code>trace.py</code></td><td>异步任务、RBAC、限流、预算、追踪</td></tr>
+</table>
+
+<div class="box">
+<b>读法</b>：后面每一节都会回到这张表。看到“项目里在哪”，就打开那个文件，找到函数，读 10 行。不要只读手册。
+</div>
+
+<!-- ================= 第 1 节 ================= -->
+<h2 class="page-break">第 1 节　什么是 AI Agent</h2>
+
+<p><span class="badge use">用</span> <span class="badge memo">背 Q1</span></p>
+
+<h3>书里说了什么（压缩成 3 行）</h3>
+<ul>
+  <li>Agent ≈ LLM + Planning + Memory + Tools。</li>
+  <li>本质是“感知—思考—行动”的<b>闭环</b>，不是单次文本生成。</li>
+  <li>缺规划会跑偏，缺记忆会丢线索，缺工具只能空谈。</li>
+</ul>
+
+<h3>项目里在哪</h3>
+<table>
+  <tr><th style="width:110px">组成</th><th style="width:230px">代码</th><th>一句话</th></tr>
+  <tr><td>LLM</td><td><code>pdc/llm.py</code> 的 <code>OpenCodeCLILLM</code></td><td>本机 OpenCode CLI，模型 <code>deepseek-v4.1-flash</code></td></tr>
+  <tr><td>Planning</td><td><code>stepwise.py</code> 的 <code>set_plan</code></td><td>每个目标列/源/job 一条任务，漏项拒绝</td></tr>
+  <tr><td>Memory</td><td><code>messages</code> 列表 + <code>pdc/memory.py</code></td><td>短期：工具轨迹；长期：会话 JSONL</td></tr>
+  <tr><td>Tools</td><td><code>stepwise.py</code> 的 <code>TOOLS</code> / <code>Builder.call</code></td><td>10 个工具，参数白名单，当场拒绝</td></tr>
+  <tr><td>闭环</td><td><code>run_stepwise</code> 的 <code>for</code> 循环</td><td>模型选动作 → 工具执行 → 结果写回 → 下一步</td></tr>
+</table>
+
+<pre><code>for step in range(max_steps):
+    reply = llm.chat(messages, TOOLS)      # 模型决定下一步
+    for call in reply.tool_calls:          # 可能一次多个
+        result = builder.call(call.name, call.arguments)
+        messages.append({"role": "tool", "content": json.dumps(result)})</code></pre>
+
+<h3>面试怎么答</h3>
+<div class="answer">
+“Agent 是以大模型为认知核心，结合规划、记忆和工具，在多步交互里根据环境反馈持续决策的系统。本质是闭环的感知—思考—行动，不是单次生成。我们项目里，模型通过工具一步步建流水线，工具结果写回上下文，下一步据此决策，直到 <code>finish</code> 通过。”
+</div>
+
+<h3>追问与应对</h3>
+<table>
+  <tr><th style="width:200px">追问</th><th>应对</th></tr>
+  <tr><td>“自主”是不是不受控？</td><td>自主是在约束空间内决策：工具白名单、参数校验、步数/预算上限、<code>finish</code> 重新校验。</td></tr>
+  <tr><td>和 AutoGPT 有什么区别？</td><td>不绑定产品名；抽象到循环与组件：规划、记忆、工具、停止条件。</td></tr>
+  <tr><td>没有工具还算 Agent 吗？</td><td>算“弱环境”Agent：仍有对话记忆和多步推理；关键看有没有“行动—观察”循环。</td></tr>
+</table>
+
+<div class="warn"><b>常见错误</b>：把 Agent 说成“更长的 prompt”。面试官会追问“你的 Observation 是什么”，答不出就露馅。</div>
+
+<!-- ================= 第 2 节 ================= -->
+<h2 class="page-break">第 2 节　Agent vs Chain vs ChatBot</h2>
+
+<p><span class="badge memo">背 Q3</span> <span class="badge use">用</span></p>
+
+<h3>书里说了什么</h3>
+<table>
+  <tr><th>形态</th><th>控制流在哪</th><th>适合</th></tr>
+  <tr><td>ChatBot</td><td>对话管理</td><td>问答、闲聊</td></tr>
+  <tr><td>LLM Chain</td><td><b>代码里</b>（DAG / 固定顺序）</td><td>ETL 式固定流程</td></tr>
+  <tr><td>Agent</td><td><b>模型决策 + 环境反馈</b></td><td>路径不确定、开放任务</td></tr>
+</table>
+<div class="answer"><b>一句话</b>：Chain 的路由是开发者写死的；Agent 的路由是模型在运行时选的。两者可以组合。</div>
+
+<h3>项目里在哪：同一个项目，两种形态</h3>
+<table>
+  <tr><th style="width:220px">路径</th><th>形态</th><th>为什么</th></tr>
+  <tr><td>三表文档 → <code>plan_three_table.py</code></td><td><b>Chain</b></td><td>结构固定：改名 → lookup → 系统列 → Select；0 token</td></tr>
+  <tr><td>未知文档 → <code>stepwise.py</code></td><td><b>Agent</b></td><td>路径不确定，模型逐步决策</td></tr>
+  <tr><td><code>auto</code> 调度</td><td>组合</td><td>模型优先，失败回退编译器</td></tr>
+</table>
+
+<h3>面试怎么答</h3>
+<div class="answer">
+“Prompt Chain 的拓扑和顺序由工程侧固定；Agent 在运行时于动作空间里做选择，并依赖 Observation 更新判断。二者可以结合：链负责稳定流程，Agent 负责链内某段的灵活分支。我们项目就是这样：已知模板走编译器，未知文档走 Agent。”
+</div>
+
+<h3>追问</h3>
+<table>
+  <tr><th style="width:220px">追问</th><th>应对</th></tr>
+  <tr><td>为什么不全用 Agent？</td><td>已知结构用 Chain 更稳、可回归、0 token；Agent 用在路径不确定的地方。</td></tr>
+  <tr><td>ChatBot 加插件就是 Agent 吗？</td><td>不一定。插件由固定规则触发，仍是“带工具的 Bot”；关键是模型是否多步自主选择工具并形成闭环。</td></tr>
+  <tr><td>RAG + Chat 算 Agent 吗？</td><td>单次检索再回答，偏增强型 Chat；有多轮检索策略、失败分支，才接近 Agent。</td></tr>
+</table>
+
+<!-- ================= 第 3 节 ================= -->
+<h2 class="page-break">第 3 节　Agent 的核心组成</h2>
+
+<p><span class="badge use">用</span> <span class="badge learn">了解记忆细节</span></p>
+
+<h3>书里说了什么</h3>
+<table>
+  <tr><th style="width:95px">组成</th><th>书里的要点</th><th>你项目里的落点</th></tr>
+  <tr><td>感知</td><td>结构化抽取、OCR、HTML/日志解析；<b>减少噪声进上下文</b></td><td><code>read_design</code> → <code>DesignSpec</code>；<code>catalog.scan_corpus</code></td></tr>
+  <tr><td>规划</td><td>CoT/ReAct、Planner-Executor、树搜索、任务图</td><td><code>set_plan</code> + <code>_progress</code> + <code>finish</code></td></tr>
+  <tr><td>记忆</td><td>短期轨迹 + 长期画像/知识；摘要、溯源、冲突、权限</td><td><code>messages</code> + <code>memory.py</code>（<code>Memory</code> / <code>recall</code>）</td></tr>
+  <tr><td>工具</td><td>最小权限、参数校验、错误回灌</td><td><code>TOOLS</code> + <code>Builder.call</code> 白名单</td></tr>
+  <tr><td>反思</td><td>独立子调用：“列出三处风险并修正”</td><td><code>validate_yaml</code> + <code>catalog.check</code> + <code>coverage.check</code></td></tr>
+</table>
+
+<h3>为什么感知层要结构化</h3>
+<div class="answer">
+“减少噪声只是第一层。结构化还解决三件事：上下文有上限；字段能程序化校验；结果可复现。代价是丢语义，所以长段落保留原文，交给模型翻译。”
+</div>
+
+<h3>规划：一个模型，两个阶段</h3>
+<pre><code># 第一阶段：模型出计划（Planner）
+{"tool": "set_plan", "args": {"tasks": [
+  {"column": "LOCATION_COMPANY_KEY", "op": "join+score+rank"},
+  {"job": "eid-sftp", "op": "build"}
+]}}
+
+# 第二阶段：同一个模型逐步执行（ReAct）
+{"tool": "add_transforms", "args": {"job": "eid-sftp", "steps": [...]}}</code></pre>
+<p class="small">注意：Planner-Executor 是架构模式，不是“必须两个模型”。你项目是一个模型两个阶段；计划短、上下文共享、没必要多付一份开销。</p>
+
+<h3>面试怎么答（Q6）</h3>
+<div class="answer">
+“规划和执行要不要拆两个模型，看任务。拆的好处是可控：强模型规划、快模型执行；坏处是上下文要同步、延迟和成本增加。我们是一个模型两个阶段：<code>set_plan</code> 出计划，<code>add_transforms</code> 执行，工具层做确定性校验。”
+</div>
+
+<h3>追问</h3>
+<table>
+  <tr><th style="width:200px">追问</th><th>应对</th></tr>
+  <tr><td>记忆用向量库就够了吗？</td><td>不够。向量擅长相似度，弱于精确约束和关系；还要结构化库、元数据、权限、溯源。</td></tr>
+  <tr><td>反思必须吗？</td><td>不是。高 stakes 或易错工具才值得；能用确定性检查器就不用模型反思，便宜且可靠。</td></tr>
+</table>
+
+<!-- ================= 第 4 节 ================= -->
+<h2 class="page-break">第 4 节　Agent 的工作流程</h2>
+
+<p><span class="badge memo">背 ReAct</span> <span class="badge use">用</span></p>
+
+<h3>书里说了什么</h3>
+<p>听懂 → 拆活 → 动手 → 对账 → 交卷。核心循环：<b>Thought → Action → Observation</b>，直到满足停止条件。</p>
+
+<h3>项目里在哪</h3>
+<table>
+  <tr><th style="width:120px">阶段</th><th style="width:240px">代码</th><th>说明</th></tr>
+  <tr><td>Thought</td><td>模型输出 <code>{"tool": ...}</code></td><td>它决定下一步做什么</td></tr>
+  <tr><td>Action</td><td><code>reply.tool_calls</code></td><td>一次可以 1–5 个动作</td></tr>
+  <tr><td>Observation</td><td><code>builder.call(...)</code> 的返回</td><td>写回 <code>messages</code>，下一步可见</td></tr>
+  <tr><td>对账</td><td><code>state</code> / <code>check</code></td><td>还缺哪些列、哪些源没用</td></tr>
+  <tr><td>停止</td><td><code>finish</code> 重新校验</td><td>不是模型说完成，是检查通过</td></tr>
+</table>
+
+<h3>停止条件怎么写（Q15）</h3>
+<ul>
+  <li>模型声明 <code>finish</code>；</li>
+  <li>计划 checklist 全部完成；</li>
+  <li>步数 / token 预算上限；</li>
+  <li>超时；</li>
+  <li>连续无进展检测（你项目：连续 3 次同一组 issues → <code>stuck</code>）。</li>
+</ul>
+<div class="warn">生产环境必须有硬上限，防止死循环。你项目里有一次 48 步烧了 100 万 token，就是没有“卡住即停”。</div>
+
+<h3>面试怎么答（Q7）</h3>
+<div class="answer">
+“防迷失靠四件事：明确的停止条件和最大步数；维护任务清单和当前子目标；每步输出结构化；关键步骤强制验证。我们项目里，<code>state()</code> 列出缺失的列和未用的源，<code>finish</code> 重新跑结构、字典、覆盖三层检查，不过就把错误清单退回模型。”
+</div>
+
+<h3>追问</h3>
+<table>
+  <tr><th style="width:200px">追问</th><th>应对</th></tr>
+  <tr><td>结果冲突怎么整合？</td><td>优先级：权威源 &gt; 时间新 &gt; 多源一致；让模型显式输出冲突；必要时转人工。</td></tr>
+  <tr><td>ReAct 三个字母是什么？</td><td>Reasoning + Acting：交替推理与行动，接收 Observation，把推理锚定在真实环境上。</td></tr>
+</table>
+
+<!-- ================= 第 5 节 ================= -->
+<h2 class="page-break">第 5 节　Agent 的分类</h2>
+
+<p><span class="badge learn">了解</span> <span class="badge memo">背三个轴</span></p>
+
+<h3>书里说了什么</h3>
+<table>
+  <tr><th style="width:150px">类型</th><th>通俗理解</th></tr>
+  <tr><td>反应式</td><td>输入 → 动作，几乎不维护内部状态</td></tr>
+  <tr><td>基于模型</td><td>脑中有“世界模型”，能预测行动后果</td></tr>
+  <tr><td>基于目标</td><td>明确要达成什么状态，能选路径</td></tr>
+  <tr><td>基于效用</td><td>多目标权衡，选期望效用最大的行动</td></tr>
+  <tr><td>学习型</td><td>从反馈中更新策略或模型</td></tr>
+</table>
+
+<div class="story">
+<b>关键理解</b>：这不是四个互斥的“种类”，是三个正交维度：<br>
+① 有没有状态：反应式 ↔ 基于模型<br>
+② 怎么选行动：规则 ↔ 目标/效用打分<br>
+③ 策略从哪来：人写 ↔ 数据学（学习型）
+</div>
+
+<h3>项目里在哪</h3>
+<table>
+  <tr><th style="width:150px">维度</th><th>你项目</th><th>代码</th></tr>
+  <tr><td>状态</td><td>有状态</td><td><code>Builder</code> 的 jobs/transforms/plan</td></tr>
+  <tr><td>决策</td><td>多指标打分</td><td><code>_progress</code> / <code>finish</code> / <code>catalog.trust</code></td></tr>
+  <tr><td>策略来源</td><td>人写规则 + 离线统计</td><td><code>profiles.py</code> / <code>catalog</code> 的 5,564 条语料</td></tr>
+  <tr><td>在线学习</td><td><b>没有</b></td><td>反馈只回到 prompt/工具，不更新权重</td></tr>
+</table>
+
+<h3>面试怎么答（Q8 / Q9）</h3>
+<div class="answer">
+“目标型关注是否达成；效用型在多个冲突目标间权衡，选综合最优。反应式的优点是快、可解释、易测试；缺点是对长程依赖和复杂推理弱。我们项目是混合：基于模型维护状态，多指标做取舍，工具层是反应式硬约束；没有在线学习。”
+</div>
+
+<div class="warn"><b>常见错误</b>：说“我们用了 LLM，所以是学习型”。学习型看策略有没有因反馈改变；你项目权重没变，不是学习型。</div>
+
+<!-- ================= 第 6 节 ================= -->
+<h2 class="page-break">第 6 节　应用场景</h2>
+
+<p><span class="badge learn">了解</span></p>
+
+<h3>书里说了什么</h3>
+<p>优先落地“高频、可工具化、可评估”的场景：智能客服、代码助手、数据分析、自动化运维、知识管理。每个场景都强调权限、审计、回滚。</p>
+
+<h3>项目里在哪</h3>
+<table>
+  <tr><th style="width:160px">场景要素</th><th>你项目</th></tr>
+  <tr><td>高频</td><td>设计文档 ↔ YAML，每次改动都要重生成</td></tr>
+  <tr><td>可工具化</td><td>解析、校验、生成、对账，全是工具</td></tr>
+  <tr><td>可评估</td><td>通过率、轮数、token、schema 一致、留一法</td></tr>
+  <tr><td>权限</td><td><code>auth.py</code> 的 RBAC：viewer / operator / admin</td></tr>
+  <tr><td>审计</td><td><code>audit_log.py</code> 哈希链；<code>trace.py</code> 全链路</td></tr>
+  <tr><td>成本</td><td><code>security.py</code> 的 token 预算 + 限流</td></tr>
+</table>
+
+<h3>面试怎么答（Q10）</h3>
+<div class="answer">
+“企业落地我最先看三个非功能需求：安全合规（权限、审计）、可控性（人在回路、工具白名单）、可观测性（轨迹、指标、回放）。模型能力反而排在后面，因为出错时你得能查、能停、能回滚。”
+</div>
+
+<h3>追问</h3>
+<table>
+  <tr><th style="width:200px">追问</th><th>应对</th></tr>
+  <tr><td>客服场景怎么降幻觉？</td><td>强 RAG 溯源、禁止无引用断言、模板化答复、未知转人工。</td></tr>
+  <tr><td>为什么先做内部工具？</td><td>输入输出可控、评估容易、错了影响面小；比面向消费者的开放域好落地。</td></tr>
+</table>
+
+<!-- ================= 第 7 节 ================= -->
+<h2 class="page-break">第 7 节　挑战与局限</h2>
+
+<p><span class="badge memo">背 Q11 / Q12</span> <span class="badge use">用</span></p>
+
+<h3>书里说了什么</h3>
+<table>
+  <tr><th style="width:110px">挑战</th><th>对策</th></tr>
+  <tr><td>幻觉</td><td>检索 grounding、约束解码、验证器</td></tr>
+  <tr><td>安全</td><td>分层信任域、输出过滤、秘密不入上下文</td></tr>
+  <tr><td>成本</td><td>摘要、小模型路由、缓存、批处理</td></tr>
+  <tr><td>可解释</td><td>轨迹、引用、决策日志、可回放</td></tr>
+  <tr><td>评估难</td><td>过程指标 + 结果指标 + 人工抽检</td></tr>
+</table>
+
+<h3>项目里在哪</h3>
+<ul>
+  <li><b>幻觉</b>：<code>spec_grounding.check_text</code> 查列名/别名有没有编造；<code>catalog.check</code> 查参数；<code>coverage.check</code> 查空 job / 假 join。</li>
+  <li><b>安全</b>：<code>safety.scan_injection</code>、RBAC、工具白名单、密钥扫描。</li>
+  <li><b>成本</b>：预算、步数上限、<code>stuck</code> 检测、编译器兜底 0 token。</li>
+  <li><b>可解释</b>：<code>trace.py</code> 记录每次模型/工具调用；<code>audit_log</code> 哈希链。</li>
+  <li><b>评估</b>：留一法 12/12、5 份三表 5/5、逐键保真、435 测试。</li>
+</ul>
+
+<h3>你项目里最值钱的一个失败故事</h3>
+<div class="story">
+我给模型加了“结构覆盖检查”，它把 19 步缩成 17 步：用 <code>Trim(objectNames=[...])</code> 提了一下没用的维表，用一个裸 <code>Union</code> 填空 job。检查从 6 个问题变成 0 个，但变换数更少了。<br><br>
+<b>结论</b>：检查器能发现“缺”，发现不了“浅”。所以已知家族改成编译器，模型只做草稿。
+</div>
+
+<h3>面试怎么答（Q11 / Q12）</h3>
+<div class="answer">
+“评估要分层：任务成功率、平均步数/成本、工具错误率、用户满意度、安全事件数；基准包括静态集、仿真环境和线上 A/B。<br><br>
+最大的风险不是单步答错，是<b>复合错误和权限滥用</b>：单步小错在多步放大，或者工具被诱导执行高危操作。所以最小权限、强审计、人在回路是底线。”
+</div>
+
+<!-- ================= 综合题库 ================= -->
+<h2 class="page-break">第 8 节　综合题库 Q13–Q27</h2>
+
+<p class="small">每题给“一句话答案 + 项目对应 + 标签”。不要背原文，背这一句。</p>
+
+<table>
+  <tr><th style="width:34px">#</th><th style="width:150px">题</th><th>一句话答案</th><th style="width:130px">项目对应</th><th style="width:48px">标签</th></tr>
+  <tr><td>13</td><td>定义 LLM Agent，与单次调用差异</td><td>单次调用是开环生成；Agent 是多轮闭环决策，每步依据工具返回更新状态。</td><td><code>run_stepwise</code> 的循环</td><td><span class="badge memo">背</span></td></tr>
+  <tr><td>14</td><td>ReAct 三个字母、解决什么</td><td>Reasoning + Acting；交替推理与行动，用 Observation 把推理锚定在真实环境。</td><td><code>agent.py</code> / <code>stepwise.py</code></td><td><span class="badge memo">背</span></td></tr>
+  <tr><td>15</td><td>怎么设计停止条件</td><td>finish + 计划完成 + 步数/预算上限 + 超时 + 无进展检测 + 外部成功信号。</td><td><code>finish</code> / <code>stuck</code> / <code>budget</code></td><td><span class="badge use">用</span></td></tr>
+  <tr><td>16</td><td>工具描述为什么重要</td><td>模型靠描述选工具；描述不清会选错工具、编参数。要写何时用/不用、参数、错误示例、返回格式。</td><td><code>TOOLS</code> 的 description</td><td><span class="badge use">用</span></td></tr>
+  <tr><td>17</td><td>Memory 用向量库够吗</td><td>不够。向量擅长相似度，弱于精确约束和关系；还要结构化库、元数据、权限、溯源。</td><td><code>memory.py</code> + <code>rag.py</code></td><td><span class="badge learn">了解</span></td></tr>
+  <tr><td>18</td><td>多 Agent 还是单 Agent 多工具</td><td>边界清晰用单 Agent；角色分工、并行探索、对抗审查用多 Agent，但有一致性和协调成本。</td><td><code>multiagent.py</code></td><td><span class="badge learn">了解</span></td></tr>
+  <tr><td>19</td><td>人在回路又不打断体验</td><td>分级：低风险自动、中风险异步审批、高风险实时确认；预授权、可撤销、最小权限。</td><td><code>auth.py</code> RBAC</td><td><span class="badge learn">了解</span></td></tr>
+  <tr><td>20</td><td>日志记录什么</td><td>输入（脱敏）、模型原始输出、解析后的工具调用、工具返回摘要、耗时/token、版本、追踪 ID。</td><td><code>trace.py</code></td><td><span class="badge use">用</span></td></tr>
+  <tr><td>21</td><td>为什么规则路由可能优于模型选工具</td><td>窄域、路径稳定时，规则更省、可测试、确定；开放域才用模型；最佳是混合。</td><td><code>auto</code> 引擎选择</td><td><span class="badge use">用</span></td></tr>
+  <tr><td>22</td><td>Planner-Executor 优缺点</td><td>计划/DAG + 执行 + 重规划；结构清晰、易加校验，但计划可能不准、两阶段延迟。</td><td><code>set_plan</code> + <code>add_transforms</code></td><td><span class="badge memo">背</span></td></tr>
+  <tr><td>23</td><td>版本管理与灰度</td><td>prompt/工具/schema 版本化；影子模式、金丝雀、指标对比、一键回滚。</td><td><code>audit_log</code> / API</td><td><span class="badge learn">了解</span></td></tr>
+  <tr><td>24</td><td>不是 Agent 但常被误认</td><td>固定三步 RAG（改写→检索→生成）；没有基于观察的再决策，就是 Chain。</td><td><code>plan_three_table.py</code></td><td><span class="badge learn">了解</span></td></tr>
+  <tr><td>25</td><td>向非技术经理解释风险</td><td>“能办事的实习生”：会记错、被误导、误操作；所以要权限卡、审批、监控录像。</td><td>RBAC + 审计 + trace</td><td><span class="badge learn">了解</span></td></tr>
+  <tr><td>26</td><td>长窗口还要外部记忆吗</td><td>要。长窗口不等于低成本、可检索、可治理、可遗忘；外部记忆管跨会话、权限、版本、溯源。</td><td><code>memory.py</code></td><td><span class="badge learn">了解</span></td></tr>
+  <tr><td>27</td><td>怎么测试 Agent</td><td>单元测工具、模拟环境、回归集、对抗用例（注入/越权）、线上金丝雀；别只测最终答案。</td><td>435 测试 / 留一法 / 5 份三表</td><td><span class="badge use">用</span></td></tr>
+</table>
+
+<!-- ================= 只背 5 句 ================= -->
+<h2 class="page-break">整本只需要背这 5 句</h2>
+
+<div class="five">
+  <div class="item"><b>01</b>　Agent = LLM + Planning + Memory + Tools，本质是<b>多步闭环</b>，不是单次生成。</div>
+  <div class="item"><b>02</b>　Chain 的控制流在<b>代码</b>里，Agent 的控制流在<b>模型决策 + 环境反馈</b>里。</div>
+  <div class="item"><b>03</b>　ReAct = Reasoning + Acting：Thought → Action → Observation；<b>停止条件由系统判</b>，不是模型说完成。</div>
+  <div class="item"><b>04</b>　工具三件事：<b>最小权限、参数校验、错误回灌</b>；回灌的是可执行的差异，不是堆栈。</div>
+  <div class="item"><b>05</b>　最大的风险是<b>假通过</b>：检查器以为对了，其实没做。所以检查器负责发现错误，编译器负责不产生错误。</div>
+</div>
+
+<div class="box">
+<b>怎么用这 5 句</b>：面试前 5 分钟读一遍；每句后面接一个你项目的例子。没有例子的背诵会被追问击穿。
+</div>
+
+<!-- ================= 项目对照表 ================= -->
+<h2 class="page-break">一页纸：概念 → 代码 → 标签</h2>
+
+<table>
+  <tr><th style="width:150px">书里的概念</th><th style="width:250px">项目里的位置</th><th style="width:52px">标签</th><th>一句话</th></tr>
+  <tr><td>Agent 定义</td><td><code>stepwise.run_stepwise</code></td><td><span class="badge memo">背</span></td><td>多步闭环决策</td></tr>
+  <tr><td>Planning</td><td><code>Builder._tool_set_plan</code></td><td><span class="badge use">用</span></td><td>每列/源/job 一条任务</td></tr>
+  <tr><td>Memory</td><td><code>memory.Memory</code> / <code>recall</code></td><td><span class="badge learn">了解</span></td><td>滑窗 + 摘要 + JSONL</td></tr>
+  <tr><td>Tools</td><td><code>stepwise.TOOLS</code> / <code>Builder.call</code></td><td><span class="badge use">用</span></td><td>白名单 + 参数校验</td></tr>
+  <tr><td>Reflection</td><td><code>catalog.check</code> / <code>coverage.check</code></td><td><span class="badge use">用</span></td><td>确定性反思优先</td></tr>
+  <tr><td>ReAct</td><td><code>run_stepwise</code> 的 for 循环</td><td><span class="badge memo">背</span></td><td>Thought/Action/Observation</td></tr>
+  <tr><td>停止条件</td><td><code>_tool_finish</code> / <code>stuck</code></td><td><span class="badge use">用</span></td><td>检查通过才算完成</td></tr>
+  <tr><td>Agent vs Chain</td><td><code>plan_three_table.py</code> vs <code>stepwise.py</code></td><td><span class="badge memo">背</span></td><td>控制流在谁手里</td></tr>
+  <tr><td>反应式</td><td><code>Builder.call</code> 的参数白名单</td><td><span class="badge use">用</span></td><td>当场拒绝，不维护状态</td></tr>
+  <tr><td>基于模型</td><td><code>Builder</code> 的 jobs/plan</td><td><span class="badge use">用</span></td><td>显式状态 + 对账</td></tr>
+  <tr><td>目标/效用</td><td><code>_progress</code> / <code>catalog.trust</code></td><td><span class="badge use">用</span></td><td>多指标一起判</td></tr>
+  <tr><td>学习型</td><td><code>catalog.scan_corpus</code></td><td><span class="badge learn">了解</span></td><td>离线统计，不是在线学习</td></tr>
+  <tr><td>幻觉治理</td><td><code>spec_grounding</code> / <code>catalog</code></td><td><span class="badge use">用</span></td><td>事实对齐 + 参数校验</td></tr>
+  <tr><td>权限 / 审计</td><td><code>auth.py</code> / <code>audit_log.py</code></td><td><span class="badge learn">了解</span></td><td>RBAC + 哈希链</td></tr>
+  <tr><td>成本控制</td><td><code>security.token_budget</code> / <code>plan</code></td><td><span class="badge use">用</span></td><td>预算 + 0 token 兜底</td></tr>
+  <tr><td>可观测</td><td><code>trace.Tracer</code></td><td><span class="badge use">用</span></td><td>每步模型/工具调用</td></tr>
+  <tr><td>评估</td><td>留一法 / 5 份三表 / 435 测试</td><td><span class="badge use">用</span></td><td>过程 + 结果</td></tr>
+</table>
+
+<!-- ================= 不要背 ================= -->
+<h2 class="page-break">不要背的清单</h2>
+
+<div class="warn">
+<b>这些现在不用背</b>，面试前一周再看：
+<ul>
+  <li>Transformer / Attention / KV Cache / LoRA / RLHF 的公式（07 模块）</li>
+  <li>LangChain / LangGraph 的全部 API（记住“解决什么问题”就够）</li>
+  <li>书里的 Q&amp;A 原文（背关键词，不背句子）</li>
+  <li>论文名、模型参数量、榜单分数</li>
+  <li>具体框架的类名（除非 JD 明确要求）</li>
+</ul>
+</div>
+
+<div class="box">
+<b>要背的只有</b>：上面 5 句 + 你项目的 3 个数字（71 / 21 / 5 份 5/5）+ 1 个失败故事（19→17 步）。
+</div>
+
+<!-- ================= 7 天计划 ================= -->
+<h2>7 天学习计划（每天 90 分钟）</h2>
+
+<table>
+  <tr><th style="width:44px">天</th><th style="width:190px">读</th><th style="width:190px">看代码</th><th>当天产出</th></tr>
+  <tr><td>1</td><td>01 基础概念（本手册）</td><td><code>stepwise.py</code> 的 <code>run_stepwise</code></td><td>用自己的话写 Q1/Q3 答案</td></tr>
+  <tr><td>2</td><td>02 核心框架：ReAct / Planner</td><td><code>agent.py</code> / <code>set_plan</code></td><td>画一张 Thought→Action→Observation 图</td></tr>
+  <tr><td>3</td><td>04 工具调用</td><td><code>TOOLS</code> / <code>Builder.call</code></td><td>写出工具三原则 + 一个假 join 例子</td></tr>
+  <tr><td>4</td><td>03 RAG（只读流程）</td><td><code>rag.py</code> 的 <code>HybridRetriever</code></td><td>讲清 BM25 + 向量 + 重排</td></tr>
+  <tr><td>5</td><td>05 记忆 / 06 多智能体</td><td><code>memory.py</code> / <code>multiagent.py</code></td><td>各写 3 句“我们怎么用/没用”</td></tr>
+  <tr><td>6</td><td>08 工程化</td><td><code>spec_validator</code> / <code>security</code> / <code>trace</code></td><td>列 5 个非功能需求</td></tr>
+  <tr><td>7</td><td>09 Prompt + 模拟面试</td><td><code>yamlgen.BUILD_SYSTEM</code></td><td>录 3 分钟项目讲解</td></tr>
+</table>
+
+<div class="answer">
+<b>每天结束前做一件事</b>：合上电脑，用 5 句话讲给一个不懂技术的人听。讲不清的地方，就是第二天要补的地方。
+</div>
+
+<!-- ================= 结束 ================= -->
+<h2 class="page-break">最后：你不需要“学完”再面试</h2>
+
+<p>面试官不考你背了多少定义，考的是三件事：</p>
+<ol>
+  <li><b>你做过什么</b>：一个真实项目，能指到代码。</li>
+  <li><b>你怎么判断</b>：为什么选 A 不选 B，代价是什么。</li>
+  <li><b>你怎么失败过</b>：假通过、假 join、21 vs 71，比成功故事更可信。</li>
+</ol>
+
+<div class="box">
+<b>这份手册的正确用法</b>：不是读完，是每次面试前挑一节，打开对应代码，讲一遍。讲不顺的，回来查。
+</div>
+
+<p class="small center" style="margin-top:30px">Pipeline Design Copilot · 项目学习手册 · v1.0</p>
+
+</body>
+</html>
