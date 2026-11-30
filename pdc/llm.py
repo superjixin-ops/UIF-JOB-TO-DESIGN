@@ -277,8 +277,8 @@ OPENCODE_CLI = (
 )
 
 ACTION_PROTOCOL = """你现在只能输出一个 JSON 对象，不要解释、不要 Markdown 代码块：
-{"tool": "<工具名>", "args": {...}}
-每次只调用一个工具。"""
+{"actions": [{"tool": "<工具名>", "args": {...}}, ...]}
+一次可以给 1-5 个动作，按顺序执行。能一次写完的就不要分多次。"""
 
 
 def _render_prompt(messages: list[dict], tools: list[dict]) -> str:
@@ -332,7 +332,24 @@ def _parse_action(text: str) -> list[ToolCall]:
                     data = json.loads(s[start : i + 1])
                 except json.JSONDecodeError:
                     return []
-                if isinstance(data, dict) and data.get("tool"):
+                if not isinstance(data, dict):
+                    return []
+                actions = data.get("actions")
+                if isinstance(actions, list):
+                    out: list[ToolCall] = []
+                    for n, act in enumerate(actions, 1):
+                        if not isinstance(act, dict) or not act.get("tool"):
+                            continue
+                        args = act.get("args")
+                        out.append(
+                            ToolCall(
+                                id=f"call-{n}",
+                                name=str(act["tool"]),
+                                arguments=args if isinstance(args, dict) else {},
+                            )
+                        )
+                    return out
+                if data.get("tool"):
                     args = data.get("args")
                     return [
                         ToolCall(
@@ -360,7 +377,7 @@ class OpenCodeCLILLM:
         *,
         cli: str | None = None,
         agent: str = "plan",
-        timeout: int = 600,
+        timeout: int = 120,
     ) -> None:
         self.model = model
         self.name = model

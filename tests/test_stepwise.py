@@ -258,3 +258,11 @@ def test_finish_rejects_missing_columns(tmp_path) -> None:
     # Trim 没有 columns，目标列 X 没出现 -> 计划里的列任务没完成
     err = b.call("finish", {})["error"]
     assert "计划还有" in err or "目标列" in err
+
+
+def test_parse_multiple_actions() -> None:
+    from pdc.llm import _parse_action
+
+    text = '{"actions": [{"tool": "add_job", "args": {"jobType": "eid"}}, {"tool": "state", "args": {}}]}'
+    calls = _parse_action(text)
+    assert [c.name for c in calls] == ["add_job", "state"]

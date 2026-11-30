@@ -690,7 +690,15 @@ def run_stepwise(
     last_issue_key: tuple[str, ...] = ()
     stuck = 0
     for step in range(max_steps):
-        reply = llm.chat(messages, TOOLS)
+        try:
+            reply = llm.chat(messages, TOOLS)
+        except Exception as exc:  # noqa: BLE001 - 模型/CLI 失败要原样报出来
+            return {
+                "status": "error",
+                "steps": step,
+                "tokens": spent,
+                "message": f"{type(exc).__name__}: {exc}",
+            }
         spent += int(getattr(reply, "tokens_in", 0)) + int(getattr(reply, "tokens_out", 0))
         if tracer is not None:
             tracer.record(
