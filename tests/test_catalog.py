@@ -22,6 +22,7 @@ from pdc.catalog import (
     parse_doc_html,
     parse_source,
     preferred,
+    prompt_hint,
     scan_corpus,
     scan_sources,
     trust_of,
@@ -540,6 +541,29 @@ class TestJoinCheck:
         )
         codes = [i.code for i in check(parse_pipeline(path), self._catalog())]
         assert "C_JOIN_DIALECT_INCOMPLETE" in codes
+
+
+class TestPromptHint:
+    def test_lists_required_and_conventions(self) -> None:
+        catalog = {
+            "transforms": {
+                "Sort": {
+                    "count": 100,
+                    "params": {
+                        "orderBy": {"trust": REQUIRED},
+                        "ascendingOrder": {"trust": CONVENTIONAL, "default": "False"},
+                    },
+                }
+            },
+            "connectors": {},
+        }
+        hint = prompt_hint(catalog)
+        assert "Sort: 必填[orderBy]" in hint
+        # 默认值不写进提示词：照抄默认值会选错桶/排序方向
+        assert "惯例" not in hint
+
+    def test_empty_without_catalog(self) -> None:
+        assert prompt_hint(None) == ""
 
 
 class TestFillDefaults:

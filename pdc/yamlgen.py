@@ -511,6 +511,14 @@ def run_build(
         f"先读一个最接近的示例，然后 write_yaml -> validate_yaml 循环，"
         f"通过后 finish。"
     )
+
+    # 有字典就把"常见写法 + 必填参数"摆出来。
+    # 模型编参数往往不是不听话，是不知道这个类型要什么。
+    from pdc.catalog import load_default, prompt_hint
+
+    hint = prompt_hint(load_default())
+    if hint:
+        goal += "\n\n写法参考（来自真实语料，优先用这些类型和参数名）:\n" + hint
     messages: list[dict] = [
         {"role": "system", "content": BUILD_SYSTEM},
         {"role": "user", "content": goal},

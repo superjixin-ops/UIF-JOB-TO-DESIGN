@@ -736,6 +736,38 @@ def fill_defaults(
     return out, filled
 
 
+def prompt_hint(
+    catalog: dict[str, Any] | None,
+    *,
+    types: int = 20,
+    connectors: int = 8,
+) -> str:
+    """给模型看的"写法菜单"。
+
+    模型编参数，多半是因为它不知道这个类型到底要什么。
+    把 Top 类型和必填参数摆出来，比在提示词里写"不要编造"有用。
+
+    只给类型名、必填参数、惯例参数——不给例子，避免它照抄列名。
+    """
+    if not catalog:
+        return ""
+
+    def section(cards: dict[str, Any], limit: int, title: str) -> list[str]:
+        rows = sorted(cards.items(), key=lambda kv: -int(kv[1].get("count") or 0))[:limit]
+        lines = [title]
+        for name, card in rows:
+            params = card.get("params") or {}
+            req = [p for p, m in params.items() if m.get("trust") == REQUIRED]
+            # 只列必填。默认值留给 fill_defaults，不要写进提示词——
+            # `cos.alias` 的源码默认是 FINANCE，照抄会选错桶。
+            lines.append(f"- {name}: 必填[{', '.join(req) or '无'}]")
+        return lines
+
+    out = section(catalog.get("transforms") or {}, types, "常见变换（按语料出现次数）:")
+    conn = section(catalog.get("connectors") or {}, connectors, "常见连接器:")
+    return "\n".join(out + ["", *conn])
+
+
 def preferred(candidates: list[str] | tuple[str, ...], catalog: dict[str, Any] | None) -> str | None:
     """同一操作的几种实现，按语料出现次数选主流。
 
