@@ -1,0 +1,644 @@
+"""逐步构建 pipeline 的 agent。
+
+为什么不是一次生成整份 YAML：
+
+    71 个变换 = 71 个决策。一次生成等于让模型同时做 71 个决策，
+    漏一个整份就废。实测：159k token、19 个变换、6 个结构缺口。
+
+    这里把生成拆成工具调用：一次 1-3 个变换，每步都有反馈。
+    **模型仍然做所有决策**；harness 只负责状态、校验、装配。
+
+    和确定性编译器的区别：
+        编译器：规则写死，模型不参与。
+        stepwise：模型决定每一步，编译器那套规则退化成"裁判和基线"。
+
+工具：
+    add_job / add_extract / add_transforms / set_load
+    type_info / list_types / state / check / finish
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pdc import emit
+from pdc.catalog import check as catalog_check
+from pdc.catalog import load_default
+from pdc.coverage import check as coverage_check
+from pdc.parser import parse_text
+from pdc.profiles import API_VERSION
+from pdc.spec_validator import validate_text
+
+STEPWISE_SYSTEM = """你是 pipeline 构建 agent。你通过工具一步一步构建 YAML，不要一次性写整份。
+
+工作方式：
+1. 先 add_job 建 job，再 add_extract 声明数据源。
+2. 按目标列逐个加变换，一次 add_transforms 写 1-3 步。
+3. 不确定参数时调用 type_info 查这个类型要什么。
+4. 每写几批调用 state：它会告诉你还缺哪些列、哪些源没用。
+5. 全部写完后 set_load，再 finish。
+
+硬规则：
+- objectNames 只能用已经声明过的 alias，或 "SOURCE"（上一个变换的输出）。
+- 不要编造列名。列名只能来自文档或 type_info 的例子。
+- 目标列必须全部出现在某个变换里；辅助数据源必须被某个 join/SQL 用到。
+- finish 不过就把错误清单读完再改，不要重复提交同一份。
+"""
+
+
+def _tool(name: str, desc: str, props: dict, required: list[str] | None = None) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": desc,
+            "parameters": {
+                "type": "object",
+                "properties": props,
+                "required": required or [],
+            },
+        },
+    }
+
+
+TOOLS = [
+    _tool(
+        "add_job",
+        "新建一个 job。jobType 必须来自文档。",
+        {
+            "jobType": {"type": "string"},
+            "size": {"type": "string", "description": "T/S/M/L/XL，默认 M"},
+        },
+        ["jobType"],
+    ),
+    _tool(
+        "add_extract",
+        "声明一个数据源。alias 之后可以在 objectNames 里引用。",
+        {
+            "job": {"type": "string"},
+            "alias": {"type": "string"},
+            "connector": {"type": "string"},
+            "credentials": {"type": "string"},
+            "main_df": {"type": "boolean"},
+            "query": {"type": "string"},
+            "file_name": {"type": "string"},
+            "basePath": {"type": "string"},
+            "conn_alias": {"type": "string"},
+            "key_name": {"type": "string"},
+            "natural_key": {"type": "array", "items": {"type": "string"}},
+            "flags": {"type": "object"},
+        },
+        ["job", "alias", "connector"],
+    ),
+    _tool(
+        "add_transforms",
+        "往一个 job 追加 1-3 个变换。params 是平铺的参数（columns/value/whereClause...）。",
+        {
+            "job": {"type": "string"},
+            "steps": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "transformType": {"type": "string"},
+                        "objectNames": {"type": "array", "items": {"type": "string"}},
+                        "aliasResult": {"type": "string"},
+                        "params": {"type": "object"},
+                    },
+                    "required": ["transformType", "objectNames"],
+                },
+            },
+        },
+        ["job", "steps"],
+    ),
+    _tool(
+        "set_load",
+        "设置落地。schema 由文档契约自动带，不需要你写列。",
+        {
+            "job": {"type": "string"},
+            "query": {"type": "string"},
+            "object_name": {"type": "string"},
+            "metadata_name": {"type": "string"},
+            "connector": {"type": "string"},
+            "credentials": {"type": "string"},
+            "mode": {"type": "string"},
+            "num_partitions": {"type": "integer"},
+            "partition_by": {"type": "array", "items": {"type": "string"}},
+            "conn_alias": {"type": "string"},
+        },
+        ["job", "query"],
+    ),
+    _tool(
+        "type_info",
+        "查一个变换类型：必填参数、默认值、真实例子。",
+        {"name": {"type": "string"}},
+        ["name"],
+    ),
+    _tool(
+        "list_types",
+        "按关键词列出变换类型（按语料出现次数排序）。",
+        {"keyword": {"type": "string"}},
+    ),
+    _tool("state", "当前进度：每个 job 几个变换、哪些列还没生成、哪些源还没用。", {}),
+    _tool("check", "用结构校验 + 字典 + 覆盖检查当前状态。", {}),
+    _tool("finish", "装配 YAML、跑完整校验、交付。", {}),
+]
+
+
+def _flatten(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        out: list[str] = []
+        for item in value:
+            out.extend(_flatten(item))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for key, item in value.items():
+            out.append(str(key))
+            out.extend(_flatten(item))
+        return out
+    return [str(value)]
+
+
+@dataclass
+class JobState:
+    job_type: str
+    size: str = "M"
+    extracts: list[dict] = field(default_factory=list)
+    transforms: list[dict] = field(default_factory=list)
+    load: dict | None = None
+
+    def aliases(self) -> set[str]:
+        out = {str(e["alias"]) for e in self.extracts}
+        out.update(
+            str(t["aliasResult"]) for t in self.transforms if t.get("aliasResult")
+        )
+        return out
+
+
+@dataclass
+class Builder:
+    pipeline: str
+    kind: str
+    spec: Any
+    catalog: dict | None
+    out_dir: Path
+    jobs: dict[str, JobState] = field(default_factory=dict)
+    finished: bool = False
+    text: str = ""
+    issues: list[dict] = field(default_factory=list)
+
+    # ---------------- 工具 ----------------
+    def call(self, name: str, args: dict) -> dict:
+        fn: Callable[..., dict] | None = getattr(self, f"_tool_{name}", None)
+        if fn is None:
+            return {"error": f"未知工具 {name}"}
+        try:
+            return fn(**args)
+        except TypeError as exc:
+            return {"error": f"参数不对: {exc}"}
+
+    def _tool_add_job(self, jobType: str, size: str = "M") -> dict:
+        if jobType in self.jobs:
+            return {"error": f"job {jobType} 已存在"}
+        self.jobs[jobType] = JobState(job_type=jobType, size=size)
+        return {"jobs": list(self.jobs)}
+
+    def _tool_add_extract(
+        self,
+        job: str,
+        alias: str,
+        connector: str,
+        credentials: str = "",
+        main_df: bool = False,
+        query: str = "",
+        file_name: str = "",
+        basePath: str = "",
+        conn_alias: str = "",
+        key_name: str = "",
+        natural_key: list[str] | None = None,
+        flags: dict | None = None,
+    ) -> dict:
+        st = self.jobs.get(job)
+        if st is None:
+            return {"error": f"没有 job {job}，先 add_job"}
+        if any(e["alias"] == alias for e in st.extracts):
+            return {"error": f"alias {alias} 已存在"}
+
+        conn: dict[str, Any] = {
+            "credentials": credentials or connector,
+            "connector": connector,
+        }
+        for key, value in (
+            ("query", query),
+            ("file_name", file_name),
+            ("basePath", basePath),
+            ("alias", conn_alias),
+            ("keyName", key_name),
+            ("naturalKey", natural_key),
+            ("requestFlags", flags),
+        ):
+            if value:
+                conn[key] = value
+
+        st.extracts.append(
+            {
+                "extractType": "default",
+                "alias": alias,
+                "main_df": main_df,
+                "connections": [conn],
+            }
+        )
+        return {"extracts": len(st.extracts)}
+
+    def _tool_add_transforms(self, job: str, steps: list[dict]) -> dict:
+        st = self.jobs.get(job)
+        if st is None:
+            return {"error": f"没有 job {job}"}
+        if not steps:
+            return {"error": "steps 为空"}
+
+        known = st.aliases() | {"SOURCE"}
+        added, rejected = 0, []
+        for step in steps:
+            ttype = str(step.get("transformType") or "")
+            objects = [str(x) for x in (step.get("objectNames") or [])]
+            params = step.get("params") or {}
+            alias = step.get("aliasResult")
+
+            if not ttype:
+                rejected.append("缺 transformType")
+                continue
+            bad = [x for x in objects if x not in known]
+            if bad:
+                rejected.append(f"{ttype}: 未知 objectNames {bad}；可用 {sorted(known)[:8]}")
+                continue
+
+            if self.catalog:
+                card = (self.catalog.get("transforms") or {}).get(ttype)
+                if card is None:
+                    rejected.append(f"{ttype}: 字典里没有这个类型")
+                    continue
+                required = [
+                    p
+                    for p, m in (card.get("params") or {}).items()
+                    if m.get("trust") == "required"
+                ]
+                present = set(params) | {"objectNames"}
+                if alias:
+                    present.add("aliasResult")
+                missing = [p for p in required if p not in present]
+                if missing:
+                    rejected.append(f"{ttype}: 缺必填参数 {missing}")
+                    continue
+
+            item: dict[str, Any] = {"transformType": ttype, "objectNames": objects}
+            item.update(params)
+            item["aliasResult"] = alias or (objects[0] if objects else "SOURCE")
+            st.transforms.append(item)
+            added += 1
+
+        progress = self._progress()
+        return {
+            "added": added,
+            "rejected": rejected,
+            "transforms": len(st.transforms),
+            **progress,
+        }
+
+    def _tool_set_load(
+        self,
+        job: str,
+        query: str,
+        object_name: str = "",
+        metadata_name: str = "",
+        connector: str = "cos",
+        credentials: str = "cos",
+        mode: str = "overwrite",
+        num_partitions: int = 2,
+        partition_by: list[str] | None = None,
+        conn_alias: str = "MARKETING",
+    ) -> dict:
+        st = self.jobs.get(job)
+        if st is None:
+            return {"error": f"没有 job {job}"}
+
+        columns = self.spec.columns_of(job)
+        if not columns:
+            # job 名可能和文档里的不一样（模型自己起的），退到第一个有列的 job。
+            for candidate in self.spec.jobs:
+                columns = self.spec.columns_of(candidate)
+                if columns:
+                    break
+        schema = [
+            {
+                "columnName": c.name,
+                "dataType": c.data_type,
+                **(
+                    {"dataTypeArgs": {"precision": c.precision_num}}
+                    if c.precision_num is not None
+                    else {}
+                ),
+                "nullAble": c.nullable,
+            }
+            for c in columns
+        ]
+        conn: dict[str, Any] = {
+            "credentials": credentials,
+            "connector": connector,
+            "alias": conn_alias,
+            "mode": mode,
+            "query": query,
+            "numPartitions": num_partitions,
+        }
+        if object_name:
+            conn["loadObject"] = object_name
+        if partition_by:
+            conn["partitionBy"] = partition_by
+        st.load = {
+            "metadata": {
+                "name": metadata_name or self.pipeline.replace("-", "_").upper(),
+                "documentation": metadata_name or self.pipeline,
+            },
+            "schema": schema,
+            "connections": [conn],
+        }
+        return {"load": True, "columns": len(schema)}
+
+    def _tool_type_info(self, name: str) -> dict:
+        if not self.catalog:
+            return {"error": "没有字典"}
+        card = (self.catalog.get("transforms") or {}).get(name)
+        if card is None:
+            return {"error": f"字典里没有 {name}"}
+        params = {
+            p: {
+                "trust": m.get("trust"),
+                "rate": m.get("rate"),
+                "default": m.get("default"),
+            }
+            for p, m in (card.get("params") or {}).items()
+        }
+        return {
+            "count": card.get("count"),
+            "params": params,
+            "examples": (card.get("samples") or [])[:1],
+        }
+
+    def _tool_list_types(self, keyword: str = "") -> dict:
+        if not self.catalog:
+            return {"error": "没有字典"}
+        cards = self.catalog.get("transforms") or {}
+        rows = sorted(cards.items(), key=lambda kv: -int(kv[1].get("count") or 0))
+        names = [
+            {"type": n, "count": c.get("count")}
+            for n, c in rows
+            if not keyword or keyword.lower() in n.lower()
+        ]
+        return {"types": names[:20]}
+
+    def _tool_state(self) -> dict:
+        return {
+            "jobs": [
+                {
+                    "jobType": st.job_type,
+                    "extracts": len(st.extracts),
+                    "transforms": len(st.transforms),
+                    "load": bool(st.load),
+                }
+                for st in self.jobs.values()
+            ],
+            **self._progress(),
+        }
+
+    def _tool_check(self) -> dict:
+        text = emit.dump(self.assemble())
+        issues = self._validate(text)
+        return {"passed": not issues, "issues": issues}
+
+    def _tool_finish(self) -> dict:
+        if not self.jobs:
+            return {"error": "还没有 job"}
+        junk = [
+            j
+            for j, st in self.jobs.items()
+            if not st.extracts and not st.transforms
+        ]
+        if junk:
+            return {"error": f"这些 job 是空的（没有源也没有变换）: {junk}"}
+        missing_load = [j for j, st in self.jobs.items() if not st.load]
+        if missing_load:
+            return {"error": f"这些 job 还没 set_load: {missing_load}"}
+        progress = self._progress()
+        if progress.get("columns_missing_count"):
+            return {
+                "error": f"还有 {progress['columns_missing_count']} 个目标列没有出现在任何变换里",
+                "columns_missing": progress.get("columns_missing"),
+            }
+        text = emit.dump(self.assemble())
+        issues = self._validate(text)
+        if issues:
+            return {"passed": False, "issues": issues}
+        path = self.out_dir / f"{self.pipeline}.yaml"
+        path.write_text(text, encoding="utf-8")
+        self.finished = True
+        self.text = text
+        return {"passed": True, "yaml": str(path)}
+
+    # ---------------- 装配 / 校验 ----------------
+    def assemble(self) -> dict:
+        return {
+            "apiVersion": API_VERSION,
+            "kind": self.kind,
+            "metadata": {"name": self.pipeline},
+            "spec": {
+                "owner": {"name": "", "github": "", "contact": ""},
+                "jobs": [
+                    {
+                        "jobType": st.job_type,
+                        "setups": {"size": st.size},
+                        "extract": st.extracts,
+                        "transform": st.transforms,
+                        "load": st.load,
+                    }
+                    for st in self.jobs.values()
+                ],
+            },
+        }
+
+    def _validate(self, text: str) -> list[dict]:
+        issues = [
+            {"code": i.code, "message": i.message}
+            for i in validate_text(text)
+            if i.severity == "error"
+        ]
+        try:
+            facts = parse_text(text)
+        except Exception as exc:  # noqa: BLE001 - 结构错误要原样给模型
+            issues.append({"code": "E_PARSE", "message": str(exc)})
+            return issues
+        if self.catalog:
+            issues.extend(
+                {"code": i.code, "message": i.message}
+                for i in catalog_check(facts, self.catalog)
+            )
+        issues.extend(
+            {"code": i.code, "message": i.message}
+            for i in coverage_check(facts, strict=True)
+        )
+        return issues
+
+    def _progress(self) -> dict:
+        columns: list[str] = []
+        for job in self.spec.jobs:
+            columns.extend(c.name for c in self.spec.columns_of(job))
+        if not columns:
+            return {}
+
+        seen: set[str] = set()
+        for st in self.jobs.values():
+            blob: list[str] = []
+            for t in st.transforms:
+                blob.extend(t.get("objectNames") or [])
+                blob.extend(_flatten({k: v for k, v in t.items() if k not in {"transformType", "objectNames"}}))
+            text = "\n".join(blob)
+            for c in columns:
+                if re.search(rf"(?<![A-Za-z0-9_]){re.escape(c)}(?![A-Za-z0-9_])", text):
+                    seen.add(c)
+
+        unused: list[str] = []
+        for st in self.jobs.values():
+            if not st.transforms:
+                continue
+            payload = json.dumps(st.transforms, ensure_ascii=False, default=str)
+            payload += json.dumps(st.load or {}, ensure_ascii=False, default=str)
+            unused.extend(
+                e["alias"]
+                for e in st.extracts
+                if not re.search(
+                    rf"(?<![A-Za-z0-9_]){re.escape(str(e['alias']))}(?![A-Za-z0-9_])",
+                    payload,
+                )
+            )
+
+        missing = [c for c in columns if c not in seen]
+        return {
+            "columns_total": len(columns),
+            "columns_missing": missing[:10],
+            "columns_missing_count": len(missing),
+            "unused_extracts": unused[:10],
+        }
+
+
+def run_stepwise(
+    llm: Any,
+    req: Any,
+    spec: Any,
+    *,
+    out_dir: Path,
+    max_steps: int = 80,
+    budget: int | None = None,
+    tracer: Any = None,
+) -> dict:
+    """逐步构建循环。终止条件：finish 通过，或步数/预算用尽。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    catalog = load_default()
+    builder = Builder(
+        pipeline=spec.pipeline,
+        kind=spec.kind,
+        spec=spec,
+        catalog=catalog,
+        out_dir=out_dir,
+    )
+
+    goal = (
+        f"按下面的需求构建 pipeline。\n"
+        f"job 顺序：{' -> '.join(spec.jobs)}\n\n"
+        f"{req.prompt}\n\n"
+        f"先 add_job / add_extract，再逐步 add_transforms，最后 set_load + finish。"
+    )
+    messages: list[dict] = [
+        {"role": "system", "content": STEPWISE_SYSTEM},
+        {"role": "user", "content": goal},
+    ]
+
+    spent = 0
+    for step in range(max_steps):
+        reply = llm.chat(messages, TOOLS)
+        spent += int(getattr(reply, "tokens_in", 0)) + int(getattr(reply, "tokens_out", 0))
+        if tracer is not None:
+            tracer.record(
+                "llm",
+                getattr(llm, "name", "llm"),
+                input=messages[-1].get("content", "")[:1000],
+                output=reply.content,
+                tokens_in=getattr(reply, "tokens_in", 0),
+                tokens_out=getattr(reply, "tokens_out", 0),
+            )
+        if budget and spent > budget:
+            return {"status": "budget_exceeded", "steps": step, "tokens": spent}
+
+        calls = list(reply.tool_calls)
+        if not calls:
+            messages.append({"role": "assistant", "content": reply.content})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "请继续调用工具：add_transforms / state / finish。",
+                }
+            )
+            continue
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": reply.content,
+                "tool_calls": [
+                    {
+                        "id": c.id,
+                        "type": "function",
+                        "function": {
+                            "name": c.name,
+                            "arguments": json.dumps(c.arguments, ensure_ascii=False),
+                        },
+                    }
+                    for c in calls
+                ],
+            }
+        )
+        for call in calls:
+            result = builder.call(call.name, call.arguments)
+            payload = json.dumps(result, ensure_ascii=False, default=str)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "name": call.name,
+                    "content": payload[:8000],
+                }
+            )
+            if tracer is not None:
+                tracer.record("tool", call.name, input=call.arguments, output=result)
+
+        if builder.finished:
+            return {
+                "status": "passed",
+                "steps": step + 1,
+                "tokens": spent,
+                "yaml": str(out_dir / f"{spec.pipeline}.yaml"),
+                "transforms": sum(len(st.transforms) for st in builder.jobs.values()),
+            }
+
+    return {
+        "status": "step_limit",
+        "steps": max_steps,
+        "tokens": spent,
+        "transforms": sum(len(st.transforms) for st in builder.jobs.values()),
+    }

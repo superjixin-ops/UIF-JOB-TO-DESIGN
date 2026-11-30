@@ -1,0 +1,206 @@
+"""逐步构建 agent 的测试。
+
+测三件事：
+    1. 工具真的改状态（不是让模型写整份 YAML）
+    2. 非法步骤会被拒绝：未知 alias、缺必填参数
+    3. 循环能从空状态走到 finish
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pdc.design_reader import DesignSpec, SpecColumn, SpecExtract, SpecLoad
+from pdc.stepwise import Builder, run_stepwise
+
+
+def _spec() -> DesignSpec:
+    return DesignSpec(
+        pipeline="t",
+        kind="FactPipeline",
+        jobs=("eid",),
+        extracts=(
+            SpecExtract(
+                job="eid",
+                alias="SRC",
+                connector="cos",
+                credentials="cos",
+                query="a/b",
+                main_df=True,
+            ),
+        ),
+        loads=(
+            SpecLoad(
+                job="eid",
+                object_name="T",
+                query="fact/T",
+                columns=(SpecColumn(name="X", data_type="StringType"),),
+            ),
+        ),
+    )
+
+
+def _builder(tmp_path: Path, catalog: dict | None = None) -> Builder:
+    return Builder(
+        pipeline="t",
+        kind="FactPipeline",
+        spec=_spec(),
+        catalog=catalog,
+        out_dir=tmp_path,
+    )
+
+
+class TestTools:
+    def test_happy_path(self, tmp_path) -> None:
+        b = _builder(tmp_path)
+        assert b.call("add_job", {"jobType": "eid"})["jobs"] == ["eid"]
+        assert b.call("add_extract", {
+            "job": "eid", "alias": "SRC", "connector": "cos", "main_df": True, "query": "a/b",
+        })["extracts"] == 1
+        res = b.call("add_transforms", {
+            "job": "eid",
+            "steps": [
+                {
+                    "transformType": "Trim",
+                    "objectNames": ["SRC"],
+                    "aliasResult": "SRC",
+                    "params": {"columns": ["X"]},
+                }
+            ],
+        })
+        assert res["added"] == 1
+        assert res["columns_missing_count"] == 0
+        assert b.call("set_load", {"job": "eid", "query": "fact/T"})["columns"] == 1
+        done = b.call("finish", {})
+        assert done["passed"] is True
+        assert Path(done["yaml"]).exists()
+
+    def test_unknown_alias_is_rejected(self, tmp_path) -> None:
+        b = _builder(tmp_path)
+        b.call("add_job", {"jobType": "eid"})
+        b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+        res = b.call("add_transforms", {
+            "job": "eid",
+            "steps": [{"transformType": "Trim", "objectNames": ["TYPO"], "aliasResult": "TYPO"}],
+        })
+        assert res["added"] == 0
+        assert "未知 objectNames" in res["rejected"][0]
+
+    def test_missing_required_param_is_rejected(self, tmp_path) -> None:
+        catalog = {
+            "transforms": {
+                "Trim": {
+                    "count": 10,
+                    "params": {"columns": {"trust": "required", "rate": 1.0}},
+                    "samples": [],
+                }
+            }
+        }
+        b = _builder(tmp_path, catalog)
+        b.call("add_job", {"jobType": "eid"})
+        b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+        res = b.call("add_transforms", {
+            "job": "eid",
+            "steps": [{"transformType": "Trim", "objectNames": ["SRC"], "aliasResult": "SRC"}],
+        })
+        assert res["added"] == 0
+        assert "缺必填参数" in res["rejected"][0]
+
+    def test_type_info_reads_catalog(self, tmp_path) -> None:
+        catalog = {
+            "transforms": {
+                "Trim": {
+                    "count": 10,
+                    "params": {"columns": {"trust": "required", "rate": 1.0, "default": None}},
+                    "samples": [{"columns": ["X"]}],
+                }
+            }
+        }
+        info = _builder(tmp_path, catalog).call("type_info", {"name": "Trim"})
+        assert info["count"] == 10
+        assert info["params"]["columns"]["trust"] == "required"
+
+    def test_finish_requires_load(self, tmp_path) -> None:
+        b = _builder(tmp_path)
+        b.call("add_job", {"jobType": "eid"})
+        b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+        b.call("add_transforms", {
+            "job": "eid",
+            "steps": [{
+                "transformType": "Trim",
+                "objectNames": ["SRC"],
+                "aliasResult": "SRC",
+                "params": {"columns": ["X"]},
+            }],
+        })
+        assert "set_load" in b.call("finish", {})["error"]
+
+
+class _Call:
+    def __init__(self, name: str, args: dict) -> None:
+        self.id = f"call-{name}"
+        self.name = name
+        self.arguments = args
+
+
+class _Reply:
+    def __init__(self, calls: list[_Call]) -> None:
+        self.tool_calls = calls
+        self.content = ""
+        self.tokens_in = 1
+        self.tokens_out = 1
+
+
+class _FakeLLM:
+    name = "fake"
+
+    def __init__(self, script: list[list[_Call]]) -> None:
+        self.script = script
+        self.i = 0
+
+    def chat(self, messages, tools):
+        calls = self.script[self.i] if self.i < len(self.script) else []
+        self.i += 1
+        return _Reply(calls)
+
+
+def test_run_stepwise_reaches_finish(tmp_path) -> None:
+    llm = _FakeLLM([
+        [_Call("add_job", {"jobType": "eid"})],
+        [_Call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos", "main_df": True, "query": "a/b"})],
+        [_Call("add_transforms", {
+            "job": "eid",
+            "steps": [{
+                "transformType": "Trim",
+                "objectNames": ["SRC"],
+                "aliasResult": "SRC",
+                "params": {"columns": ["X"]},
+            }],
+        })],
+        [_Call("set_load", {"job": "eid", "query": "fact/T"})],
+        [_Call("finish", {})],
+    ])
+    result = run_stepwise(llm, type("Req", (), {"prompt": "build"})(), _spec(), out_dir=tmp_path)
+    assert result["status"] == "passed"
+    assert result["transforms"] == 1
+    assert (tmp_path / "t.yaml").exists()
+
+
+def test_finish_rejects_empty_job(tmp_path) -> None:
+    b = _builder(tmp_path)
+    b.call("add_job", {"jobType": "eid"})
+    b.call("add_job", {"jobType": "junk"})
+    assert "空" in b.call("finish", {})["error"]
+
+
+def test_finish_rejects_missing_columns(tmp_path) -> None:
+    b = _builder(tmp_path)
+    b.call("add_job", {"jobType": "eid"})
+    b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+    b.call("add_transforms", {
+        "job": "eid",
+        "steps": [{"transformType": "Trim", "objectNames": ["SRC"], "aliasResult": "SRC"}],
+    })
+    b.call("set_load", {"job": "eid", "query": "fact/T"})
+    # Trim 没有 columns，目标列 X 没出现
+    assert "目标列" in b.call("finish", {})["error"]

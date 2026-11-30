@@ -384,9 +384,10 @@ def cmd_build(args: argparse.Namespace) -> int:
         return 0
 
     # ---------- 确定性路径 ----------
+    # 只有 auto 才走编译器；显式选 model / stepwise 就交给模型。
     compiled = (
         compile_spec(spec)
-        if (spec is not None and args.engine != "model")
+        if (spec is not None and args.engine == "auto")
         else None
     )
     if compiled is not None:
@@ -431,6 +432,26 @@ def cmd_build(args: argparse.Namespace) -> int:
         print(f"\n✅ 校验通过，产物: {target}")
         print(f"   下一步: uv run pdc parse {target}")
         return 0
+
+    # ---------- 逐步 agent 路径 ----------
+    if args.engine == "stepwise" and spec is not None:
+        if llm is None:
+            print("stepwise 模式需要模型，设置 OPENAI_API_KEY 后重试", file=sys.stderr)
+            return 2
+        from pdc.stepwise import run_stepwise
+
+        tracer = Tracer(path=out_dir / f"{req.pipeline}-stepwise-trace.jsonl")
+        step_result = run_stepwise(
+            llm,
+            req,
+            spec,
+            out_dir=out_dir,
+            max_steps=args.max_rounds * 12,
+            budget=args.budget or None,
+            tracer=tracer,
+        )
+        print(json.dumps(step_result, ensure_ascii=False, indent=2))
+        return 0 if step_result.get("status") == "passed" else 1
 
     # ---------- 模型路径 ----------
     if llm is None:
@@ -818,8 +839,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--out", default=str(DEFAULT_OUT))
     b.add_argument("--model", default="deepseek-flash")
     b.add_argument(
-        "--engine", choices=["auto", "model"], default="auto",
-        help="auto=认识的模板家族用计划器，其余用模型；model=强制走模型",
+        "--engine", choices=["auto", "model", "stepwise"], default="auto",
+        help="auto=认识的家族用计划器，其余用模型；model=一次性生成；stepwise=逐步工具调用",
     )
     b.add_argument("--max-rounds", type=int, default=8)
     b.add_argument("--budget", type=int, default=0, help="token 预算，0 表示不限")
