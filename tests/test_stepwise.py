@@ -399,3 +399,59 @@ class TestParamGuard:
     def test_remove_transform_index_bounds(self, tmp_path) -> None:
         b = self._ready(tmp_path)
         assert "越界" in b.call("remove_transform", {"job": "eid", "index": 1})["error"]
+
+
+class TestAliasCasing:
+    def _ready(self, tmp_path):
+        b = _builder(tmp_path)
+        b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "rename"},
+            {"job": "eid", "op": "build"},
+        ]})
+        b.call("add_job", {"jobType": "eid"})
+        return b
+
+    def test_lowercase_table_becomes_upper_snake(self, tmp_path) -> None:
+        b = self._ready(tmp_path)
+        b.call("add_extract", {
+            "job": "eid",
+            "alias": "marketing_spend_line_item_dimension",
+            "connector": "cos",
+        })
+        assert b.jobs["eid"].extracts[-1]["alias"] == "MARKETING_SPEND_LINE_ITEM_DIMENSION"
+
+    def test_references_resolve_case_insensitively(self, tmp_path) -> None:
+        b = self._ready(tmp_path)
+        b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+        b.call("add_extract", {
+            "job": "eid",
+            "alias": "marketing_spend_line_item_dimension",
+            "connector": "cos",
+        })
+        res = b.call("add_transforms", {
+            "job": "eid",
+            "steps": [{
+                "transformType": "JoinByExpression",
+                "objectNames": ["SRC", "marketing_spend_line_item_dimension"],
+                "aliasResult": "SRC",
+                "params": {
+                    "joinExpression": "SRC.ID = marketing_spend_line_item_dimension.ID",
+                    "columnsToSelect": ["SRC.*"],
+                },
+            }],
+        })
+        assert res["added"] == 1
+        assert b.jobs["eid"].transforms[-1]["objectNames"] == [
+            "SRC",
+            "MARKETING_SPEND_LINE_ITEM_DIMENSION",
+        ]
+
+    def test_dotted_alias_is_preserved(self, tmp_path) -> None:
+        b = self._ready(tmp_path)
+        b.call("add_extract", {
+            "job": "eid",
+            "alias": "COUNTRY_CODE_REF.CSV",
+            "connector": "box",
+        })
+        assert b.jobs["eid"].extracts[-1]["alias"] == "COUNTRY_CODE_REF.CSV"
+        assert b._resolve("country_code_ref.csv") == "COUNTRY_CODE_REF.CSV"

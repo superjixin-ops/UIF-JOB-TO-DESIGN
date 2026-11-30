@@ -229,6 +229,8 @@ class Builder:
     out_dir: Path
     jobs: dict[str, JobState] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)
+    # 原始写法 -> 规范 alias。模型会把维表名写成小写，平台要 UPPER_SNAKE。
+    alias_map: dict[str, str] = field(default_factory=dict)
     plan: list[dict] = field(default_factory=list)
     finished: bool = False
     text: str = ""
@@ -272,6 +274,25 @@ class Builder:
             }
         self.jobs[jobType] = JobState(job_type=jobType, size=size)
         return {"jobs": list(self.jobs)}
+
+    @staticmethod
+    def _canon(name: str) -> str:
+        return re.sub(r"[^A-Za-z0-9]+", "_", str(name)).strip("_").upper()
+
+    def _resolve(self, name: str) -> str:
+        """把模型写的 alias 解析成实际存的那个。
+
+        小写维表名会被 add_extract 转成大写；模型后续还用原文引用，
+        这里按大小写无关 + 规范化两路匹配。
+        """
+        for st in self.jobs.values():
+            if name in st.aliases():
+                return name
+        upper = name.upper()
+        for st in self.jobs.values():
+            if upper in st.aliases():
+                return upper
+        return self.alias_map.get(self._canon(name), name)
 
     def _required_columns(self) -> list[str]:
         out: list[str] = []
@@ -413,8 +434,12 @@ class Builder:
         st = self.jobs.get(job)
         if st is None:
             return {"error": f"没有 job {job}，先 add_job"}
-        if any(e["alias"] == alias for e in st.extracts):
-            return {"error": f"alias {alias} 已存在"}
+        # 全小写的表名转 UPPER_SNAKE；已经是 SOURCE / COUNTRY_CODE_REF.CSV 的不动。
+        canonical = alias.upper() if re.fullmatch(r"[a-z0-9_]+", alias) else alias
+        if any(e["alias"] == canonical for e in st.extracts):
+            return {"error": f"alias {canonical} 已存在"}
+        self.alias_map[self._canon(alias)] = canonical
+        self.alias_map[self._canon(canonical)] = canonical
 
         conn: dict[str, Any] = {
             "credentials": credentials or connector,
@@ -435,7 +460,7 @@ class Builder:
         st.extracts.append(
             {
                 "extractType": "default",
-                "alias": alias,
+                "alias": canonical,
                 "main_df": main_df,
                 "connections": [conn],
             }
@@ -453,7 +478,7 @@ class Builder:
         added, rejected = 0, []
         for step in steps:
             ttype = str(step.get("transformType") or "")
-            objects = [str(x) for x in (step.get("objectNames") or [])]
+            objects = [self._resolve(str(x)) for x in (step.get("objectNames") or [])]
             params = step.get("params") or {}
             alias = step.get("aliasResult")
 
@@ -565,7 +590,7 @@ class Builder:
             "numPartitions": num_partitions,
         }
         if object_name:
-            conn["loadObject"] = object_name
+            conn["loadObject"] = self._resolve(object_name)
         if partition_by:
             conn["partitionBy"] = partition_by
         st.load = {
