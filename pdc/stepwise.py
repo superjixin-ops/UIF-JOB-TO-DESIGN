@@ -534,6 +534,13 @@ class Builder:
             for n, c in rows
             if not keyword or keyword.lower() in n.lower()
         ]
+        if not names:
+            # 模型经常拿 "Job"/"SparkJob" 这种 YAML 键当类型查。
+            # 返回空列表会让它换个词继续查，浪费一轮。
+            return {
+                "types": [{"type": n, "count": c.get("count")} for n, c in rows[:10]],
+                "note": f"没有匹配 {keyword!r}；这是 Top 10 变换类型",
+            }
         return {"types": names[:20]}
 
     def _tool_state(self) -> dict:

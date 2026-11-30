@@ -377,7 +377,7 @@ class OpenCodeCLILLM:
         *,
         cli: str | None = None,
         agent: str = "plan",
-        timeout: int = 120,
+        timeout: int = 300,
     ) -> None:
         self.model = model
         self.name = model
@@ -401,16 +401,22 @@ class OpenCodeCLILLM:
             "--archived",
             prompt,
         ]
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(f"OpenCode 调用超时（{self.timeout}s）") from exc
+        proc = None
+        for attempt in range(2):
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout,
+                    check=False,
+                )
+                break
+            except subprocess.TimeoutExpired as exc:
+                # 大文档的 prompt 可能 20k+ token；超时一次不代表模型不会。
+                if attempt == 1:
+                    raise RuntimeError(f"OpenCode 调用超时（{self.timeout}s x2）") from exc
+        assert proc is not None
 
         if proc.returncode != 0:
             raise RuntimeError(
