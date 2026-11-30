@@ -295,7 +295,7 @@ class TestDepth:
         b = _builder(tmp_path, notes={"X": "join with A, then lookup B and max(date)"})
         assert b._min_steps("X") >= 2
 
-    def test_finish_rejects_underbuilt(self, tmp_path) -> None:
+    def test_underbuilt_is_reported(self, tmp_path) -> None:
         b = _builder(tmp_path, notes={"X": "1. find\n2. score\n3. pick"})
         b.call("set_plan", {"tasks": [
             {"column": "X", "op": "join+score"},
@@ -312,9 +312,9 @@ class TestDepth:
                 "params": {"columns": ["X"]},
             }],
         })
-        b.call("set_load", {"job": "eid", "query": "fact/T"})
-        err = b.call("finish", {})["error"]
-        assert "步数不够" in err
+        progress = b._progress()
+        assert progress["columns_underbuilt_count"] == 1
+        assert progress["columns_underbuilt"][0]["need"] == 3
 
     def test_underbuilt_clears(self, tmp_path) -> None:
         b = _builder(tmp_path, notes={"X": "1. find\n2. score\n3. pick"})

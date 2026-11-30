@@ -637,14 +637,10 @@ class Builder:
                 "error": f"还有 {progress['columns_missing_count']} 个目标列没有出现在任何变换里",
                 "columns_missing": progress.get("columns_missing"),
             }
-        if progress.get("columns_underbuilt_count"):
-            return {
-                "error": (
-                    f"{progress['columns_underbuilt_count']} 个复杂列的变换步数不够；"
-                    "按 state 里的 need 补"
-                ),
-                "columns_underbuilt": progress.get("columns_underbuilt"),
-            }
+        # 步数不够只提示，不阻断。
+        # 实测按"提到这一列的变换数"计数会被一个宽 SparkSql 绕过，
+        # 强行当门禁只会让模型拆出更多无意义的步骤。
+
         text = emit.dump(self.assemble())
         issues = self._validate(text)
         if issues:
@@ -699,9 +695,7 @@ class Builder:
         return issues
 
     def _progress(self) -> dict:
-        columns: list[str] = []
-        for job in self.spec.jobs:
-            columns.extend(c.name for c in self.spec.columns_of(job))
+        columns = self._required_columns()
         if not columns:
             return {}
 
