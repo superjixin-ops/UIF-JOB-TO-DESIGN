@@ -422,22 +422,22 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
         # 连接信息（connector / credentials / query）文档里没写。
         # load 的 query 不能为空——解析器会把它当成"没有 load"。
         # 这里给占位路径，并在 warnings 里明确说明要人工补。
-        warnings.append("文档未提供连接信息（connector / credentials / query），已填占位路径，需人工确认")
+        warnings.append("文档未提供连接信息：connector/credentials 按 COS 默认填，路径是占位值，需人工确认")
 
         extracts = (
             SpecExtract(
                 job="eid",
                 alias="SOURCE",
-                connector="",
-                credentials="",
+                connector="cos",
+                credentials="cos",
                 query=f"landing/{pipeline}",
                 main_df=True,
             ),
             SpecExtract(
                 job="dm",
                 alias="EID_SOURCE",
-                connector="",
-                credentials="",
+                connector="cos",
+                credentials="cos",
                 query=f"fact/{eid_table}",
                 main_df=True,
             ),

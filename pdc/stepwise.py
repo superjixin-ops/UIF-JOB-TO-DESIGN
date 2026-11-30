@@ -687,6 +687,8 @@ def run_stepwise(
     ]
 
     spent = 0
+    last_issue_key: tuple[str, ...] = ()
+    stuck = 0
     for step in range(max_steps):
         reply = llm.chat(messages, TOOLS)
         spent += int(getattr(reply, "tokens_in", 0)) + int(getattr(reply, "tokens_out", 0))
@@ -758,6 +760,23 @@ def run_stepwise(
             )
             if tracer is not None:
                 tracer.record("tool", call.name, input=call.arguments, output=result)
+
+            # 卡住检测：连续 3 次同一组问题，直接停。
+            # 实测模型会对着"连接器不合法"反复 finish，烧掉 100 万 token。
+            issues = result.get("issues") or []
+            if result.get("passed") is False and issues:
+                key = tuple(sorted(str(i.get("code")) for i in issues))
+                if key == last_issue_key:
+                    stuck += 1
+                else:
+                    last_issue_key, stuck = key, 1
+                if stuck >= 3:
+                    return {
+                        "status": "stuck",
+                        "steps": step + 1,
+                        "tokens": spent,
+                        "issues": issues,
+                    }
 
         if builder.finished:
             return {

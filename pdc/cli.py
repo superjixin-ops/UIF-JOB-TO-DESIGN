@@ -454,7 +454,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             req,
             spec,
             out_dir=out_dir,
-            max_steps=args.max_rounds * 12,
+            max_steps=args.max_rounds * 6,
             budget=args.budget or None,
             tracer=tracer,
         )
