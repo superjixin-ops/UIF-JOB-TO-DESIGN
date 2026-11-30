@@ -228,6 +228,19 @@ class Builder:
 
     # ---------------- 工具 ----------------
     def call(self, name: str, args: dict) -> dict:
+        # 没计划不许改状态。只读工具（state/type_info/list_types）放行。
+        if not self.plan and name in {
+            "add_job",
+            "add_extract",
+            "add_transforms",
+            "remove_job",
+            "set_load",
+            "finish",
+        }:
+            return {
+                "error": "先调用 set_plan；需要了解情况可以先用 state / type_info / list_types"
+            }
+
         fn: Callable[..., dict] | None = getattr(self, f"_tool_{name}", None)
         if fn is None:
             allowed = sorted(

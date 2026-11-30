@@ -102,6 +102,10 @@ class TestTools:
 
     def test_unknown_alias_is_rejected(self, tmp_path) -> None:
         b = _builder(tmp_path)
+        b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "rename"},
+            {"job": "eid", "op": "build"},
+        ]})
         b.call("add_job", {"jobType": "eid"})
         b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
         res = b.call("add_transforms", {
@@ -122,6 +126,10 @@ class TestTools:
             }
         }
         b = _builder(tmp_path, catalog)
+        b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "rename"},
+            {"job": "eid", "op": "build"},
+        ]})
         b.call("add_job", {"jobType": "eid"})
         b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
         res = b.call("add_transforms", {
@@ -228,12 +236,20 @@ def test_run_stepwise_reaches_finish(tmp_path) -> None:
 def test_add_job_rejects_unknown(tmp_path) -> None:
     # 模型会把文档名误读成 jobType；不能让它在状态里留垃圾。
     b = _builder(tmp_path)
+    b.call("set_plan", {"tasks": [
+        {"column": "X", "op": "rename"},
+        {"job": "eid", "op": "build"},
+    ]})
     res = b.call("add_job", {"jobType": "SparkJob"})
     assert "不在文档里" in res["error"]
 
 
 def test_remove_job_recovers(tmp_path) -> None:
     b = _builder(tmp_path)
+    b.call("set_plan", {"tasks": [
+        {"column": "X", "op": "rename"},
+        {"job": "eid", "op": "build"},
+    ]})
     b.call("add_job", {"jobType": "eid"})
     assert b.call("remove_job", {"job": "eid"})["jobs"] == []
 
