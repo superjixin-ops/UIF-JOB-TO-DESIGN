@@ -8,7 +8,7 @@
 |---|---|
 | 仓库 | [superjixin-ops/UIF-JOB-TO-DESIGN](https://github.com/superjixin-ops/UIF-JOB-TO-DESIGN) |
 | 在线演示 | `https://3eea34987613e6.app.lhr.life`（临时隧道，token `demo-token`） |
-| 规模 | **414 测试通过 / 1 跳过** · 55 模块 · 15,048 行主代码 + 5,671 行测试 · mypy 0 错误 · 覆盖率 79% |
+| 规模 | **429 测试通过 / 1 跳过** · 56 模块 · 15,577 行主代码 + 5,934 行测试 · mypy 0 错误 · 覆盖率 79% |
 | 效果 | 设计文档 **4 小时 → 13 秒**；反向生成 **留一法 12/12 通过**，平均 1.92 轮、单条约 5.6 万 token；**模板家族 71 个变换 0 token**；设计文档零丢字段；143 个键值与源文件零差异 |
 | 技术栈 | Python 3.12 · FastAPI · asyncio · SQLite · LangGraph · LangChain · MCP · pgvector |
 | 只看结论 | [一页纸](docs/one-pager.md)——3 个数字、3 句话、5 个边界，无代码 |
@@ -159,6 +159,21 @@ uv run pdc catalog prefer SelectDistinct,DropDupes
 **5/5 通过**，产物 schema 与文档逐列一致，参数级和覆盖检查全 0。
 平均 8.4 步、约 12 万 token。
 
+同一批文档走**确定性编译器**（`--engine auto`，0 token）：
+
+| 文档 | 变换 | 字典 | 覆盖 | 告警 |
+|---|---|---|---|---|
+| A | 6 | 0 | 0 | 0 |
+| B | 7 | 0 | 0 | 2 |
+| C | 19 | 0 | 0 | 13 |
+| D | 5 | 0 | 0 | 0 |
+| E | 8 | 0 | 0 | 0 |
+
+schema 同样逐列一致。告警是 Lookup 的语义歧义：文档写 `PERIOD.DATE`，
+目标列却是 `..._KEY`——编译器按字面 join，并明确标出来让人确认。
+
+**三表模板默认走编译器；模型只处理编译器不认识的文档。**
+
 本机 OpenCode 模型（不经过外部 key）：
 
 ```bash
@@ -291,6 +306,7 @@ pdc/
   coverage.py              结构覆盖：空 job、数据源没被引用
   yamlgen.py               模型一次性写 YAML 的循环
   stepwise.py              模型通过工具逐步构建（agent 路径）
+  plan_three_table.py      三表模板 -> YAML（确定性，0 token）
   agent.py                 ReAct 循环 + 预算 + 取消
   planner.py               Plan-and-Execute
   multiagent.py            Supervisor + Worker
@@ -314,7 +330,7 @@ pdc/
 ops/       告警规则 + 检查脚本
 eval/      四指标评测 + 审计 golden set + 反向生成留一法 + 逐键保真审计
 rag/       检索评测（样例语料可复现）、α 扫描、A/B、引用分析
-tests/     415 个用例（414 通过 / 1 跳过）
+tests/     430 个用例（429 通过 / 1 跳过）
 loadtest/  并发压测
 samples/   虚构样例数据（可公开）
 scripts/   本地启动 + 隧道 + 语料结构统计

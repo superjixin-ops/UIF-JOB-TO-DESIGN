@@ -384,6 +384,8 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
                                 output=alias,
                                 detail=normalize(raw)[:120],
                                 params=params,
+                                target=str(target),
+                                source=str(_cell(row, idx, "Source Columns") or ""),
                             )
                         )
             return step
@@ -414,6 +416,7 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
                                 output="SOURCE" if job == "eid" else "EID_SOURCE",
                                 detail=f"model(conf={item['confidence']:.2f})",
                                 params=st["params"],
+                                target=str(target),
                             )
                         )
                     done.add(target)
@@ -491,6 +494,7 @@ def read_marketing(path: str | Path, llm=None) -> DesignSpec:
             source_path=str(p),
             warnings=tuple(warnings),
             weak=True,
+            profile="three_table",
         )
     finally:
         wb.close()

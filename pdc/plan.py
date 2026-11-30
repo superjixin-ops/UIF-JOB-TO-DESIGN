@@ -805,11 +805,13 @@ def compile_spec(spec: DesignSpec) -> tuple[str, dict[str, Any]] | None:
     from pdc import emit
     from pdc.catalog import check_text, fill_defaults, load_default
     from pdc.coverage import check_text as coverage_text
+    from pdc.plan_three_table import plan as plan_three
 
     catalog = load_default()
-    built = plan(spec, catalog)
+    built = plan_three(spec) or plan(spec, catalog)
     if built is None:
         return None
+    plan_warnings = list(built.pop("_warnings", []) or [])
 
     filled: list[str] = []
     if catalog:
@@ -824,6 +826,7 @@ def compile_spec(spec: DesignSpec) -> tuple[str, dict[str, Any]] | None:
         "extracts": sum(len(j["extract"]) for j in jobs),
         "transforms": sum(len(j["transform"]) for j in jobs),
         "filled": filled,
+        "warnings": plan_warnings,
         "catalog_issues": [i.to_dict() for i in issues],
     }
     return text, stats

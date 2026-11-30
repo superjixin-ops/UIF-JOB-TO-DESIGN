@@ -77,6 +77,10 @@ class SpecTransform:
     inputs: tuple[str, ...] = ()
     output: str | None = None
     detail: str = ""
+    # 这条变换作用于哪个目标列。计划器要用它补参数（UniqueID 的列、join 的别名）。
+    target: str = ""
+    # 源列（来自文档的 Source Columns），lookup 的 join 条件要用。
+    source: str = ""
     # 语义参数（columns/mapColumns/columnsToSelect/...）。
     # detail 是给人看的文本，params 是给校验器比对的原始结构。
     params: dict = field(default_factory=dict)
