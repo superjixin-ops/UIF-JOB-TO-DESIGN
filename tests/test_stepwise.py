@@ -50,9 +50,34 @@ def _builder(tmp_path: Path, catalog: dict | None = None) -> Builder:
     )
 
 
+class TestPlan:
+    def test_plan_rejects_missing_column(self, tmp_path) -> None:
+        b = _builder(tmp_path)
+        res = b.call("set_plan", {"tasks": [{"job": "eid", "op": "build"}]})
+        assert "计划漏项" in res["error"]
+        assert res["columns"] == ["X"]
+
+    def test_plan_accepts_full_coverage(self, tmp_path) -> None:
+        b = _builder(tmp_path)
+        res = b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "rename"},
+            {"job": "eid", "op": "build"},
+        ]})
+        assert res["tasks"] == 2
+
+    def test_finish_requires_plan(self, tmp_path) -> None:
+        b = _builder(tmp_path)
+        b.call("add_job", {"jobType": "eid"})
+        assert "set_plan" in b.call("finish", {})["error"]
+
+
 class TestTools:
     def test_happy_path(self, tmp_path) -> None:
         b = _builder(tmp_path)
+        b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "rename"},
+            {"job": "eid", "op": "build"},
+        ]})
         assert b.call("add_job", {"jobType": "eid"})["jobs"] == ["eid"]
         assert b.call("add_extract", {
             "job": "eid", "alias": "SRC", "connector": "cos", "main_df": True, "query": "a/b",
@@ -122,6 +147,10 @@ class TestTools:
 
     def test_finish_requires_load(self, tmp_path) -> None:
         b = _builder(tmp_path)
+        b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "rename"},
+            {"job": "eid", "op": "build"},
+        ]})
         b.call("add_job", {"jobType": "eid"})
         b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
         b.call("add_transforms", {
@@ -133,7 +162,8 @@ class TestTools:
                 "params": {"columns": ["X"]},
             }],
         })
-        assert "set_load" in b.call("finish", {})["error"]
+        # 计划里的 job 任务要求 load，所以这里卡在计划上
+        assert "计划还有" in b.call("finish", {})["error"]
 
 
 class _Call:
@@ -166,6 +196,10 @@ class _FakeLLM:
 
 def test_run_stepwise_reaches_finish(tmp_path) -> None:
     llm = _FakeLLM([
+        [_Call("set_plan", {"tasks": [
+            {"column": "X", "op": "rename"},
+            {"job": "eid", "op": "build"},
+        ]})],
         [_Call("add_job", {"jobType": "eid"})],
         [_Call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos", "main_df": True, "query": "a/b"})],
         [_Call("add_transforms", {
@@ -188,13 +222,32 @@ def test_run_stepwise_reaches_finish(tmp_path) -> None:
 
 def test_finish_rejects_empty_job(tmp_path) -> None:
     b = _builder(tmp_path)
+    b.call("set_plan", {"tasks": [
+        {"column": "X", "op": "rename"},
+        {"job": "eid", "op": "build"},
+    ]})
     b.call("add_job", {"jobType": "eid"})
+    b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+    b.call("add_transforms", {
+        "job": "eid",
+        "steps": [{
+            "transformType": "Trim",
+            "objectNames": ["SRC"],
+            "aliasResult": "SRC",
+            "params": {"columns": ["X"]},
+        }],
+    })
+    b.call("set_load", {"job": "eid", "query": "fact/T"})
     b.call("add_job", {"jobType": "junk"})
     assert "空" in b.call("finish", {})["error"]
 
 
 def test_finish_rejects_missing_columns(tmp_path) -> None:
     b = _builder(tmp_path)
+    b.call("set_plan", {"tasks": [
+        {"column": "X", "op": "rename"},
+        {"job": "eid", "op": "build"},
+    ]})
     b.call("add_job", {"jobType": "eid"})
     b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
     b.call("add_transforms", {
@@ -202,5 +255,6 @@ def test_finish_rejects_missing_columns(tmp_path) -> None:
         "steps": [{"transformType": "Trim", "objectNames": ["SRC"], "aliasResult": "SRC"}],
     })
     b.call("set_load", {"job": "eid", "query": "fact/T"})
-    # Trim 没有 columns，目标列 X 没出现
-    assert "目标列" in b.call("finish", {})["error"]
+    # Trim 没有 columns，目标列 X 没出现 -> 计划里的列任务没完成
+    err = b.call("finish", {})["error"]
+    assert "计划还有" in err or "目标列" in err

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,7 +38,9 @@ from pdc.spec_validator import validate_text
 STEPWISE_SYSTEM = """你是 pipeline 构建 agent。你通过工具一步一步构建 YAML，不要一次性写整份。
 
 工作方式：
-1. 先 add_job 建 job，再 add_extract 声明数据源。
+0. **第一步必须 set_plan**：每个目标列、每个辅助数据源、每个 job 各一条任务。
+   set_plan 会拒绝漏项——先想清楚每列怎么来，再动手。
+1. 然后 add_job 建 job，再 add_extract 声明数据源。
 2. 按目标列逐个加变换，一次 add_transforms 写 1-3 步。
 3. 不确定参数时调用 type_info 查这个类型要什么。
 4. 每写几批调用 state：它会告诉你还缺哪些列、哪些源没用。
@@ -75,6 +78,27 @@ TOOLS = [
             "size": {"type": "string", "description": "T/S/M/L/XL，默认 M"},
         },
         ["jobType"],
+    ),
+    _tool(
+        "set_plan",
+        "第一步：为每个目标列、每个辅助数据源、每个 job 各写一条任务。漏项会被拒绝。",
+        {
+            "tasks": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "column": {"type": "string"},
+                        "source": {"type": "string"},
+                        "job": {"type": "string"},
+                        "op": {"type": "string", "description": "rename/join/case_when/hash/..."},
+                        "note": {"type": "string"},
+                    },
+                    "required": ["op"],
+                },
+            }
+        },
+        ["tasks"],
     ),
     _tool(
         "add_extract",
@@ -191,6 +215,7 @@ class Builder:
     catalog: dict | None
     out_dir: Path
     jobs: dict[str, JobState] = field(default_factory=dict)
+    plan: list[dict] = field(default_factory=list)
     finished: bool = False
     text: str = ""
     issues: list[dict] = field(default_factory=list)
@@ -210,6 +235,89 @@ class Builder:
             return {"error": f"job {jobType} 已存在"}
         self.jobs[jobType] = JobState(job_type=jobType, size=size)
         return {"jobs": list(self.jobs)}
+
+    def _required_columns(self) -> list[str]:
+        out: list[str] = []
+        for job in self.spec.jobs:
+            for col in self.spec.columns_of(job):
+                if col.name not in out:
+                    out.append(col.name)
+        return out
+
+    def _required_sources(self) -> list[str]:
+        return [e.alias for e in self.spec.extracts if not e.main_df]
+
+    def _required_jobs(self) -> list[str]:
+        return list(self.spec.jobs)
+
+    def _column_seen(self, name: str) -> bool:
+        pattern = rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])"
+        for st in self.jobs.values():
+            for t in st.transforms:
+                if re.search(pattern, json.dumps(t, ensure_ascii=False, default=str)):
+                    return True
+        return False
+
+    def _source_seen(self, alias: str) -> bool:
+        pattern = rf"(?<![A-Za-z0-9_]){re.escape(alias)}(?![A-Za-z0-9_])"
+        for st in self.jobs.values():
+            blob = json.dumps(st.transforms, ensure_ascii=False, default=str)
+            blob += json.dumps(st.load or {}, ensure_ascii=False, default=str)
+            if re.search(pattern, blob):
+                return True
+        return False
+
+    def _task_done(self, task: dict) -> bool:
+        if task.get("column"):
+            return self._column_seen(str(task["column"]))
+        if task.get("source"):
+            return self._source_seen(str(task["source"]))
+        if task.get("job"):
+            st = self.jobs.get(str(task["job"]))
+            return bool(st and st.load)
+        return False
+
+    def _plan_progress(self) -> dict:
+        if not self.plan:
+            return {}
+        done = sum(1 for t in self.plan if self._task_done(t))
+        open_items = [t for t in self.plan if not self._task_done(t)]
+        return {
+            "plan_total": len(self.plan),
+            "plan_done": done,
+            "plan_open": open_items[:10],
+            "plan_open_count": len(open_items),
+        }
+
+    def _tool_set_plan(self, tasks: list[dict]) -> dict:
+        if self.plan:
+            return {"error": "计划已经设置过，不能改；继续执行"}
+        norm: list[dict] = []
+        for task in tasks:
+            item = {
+                k: str(v)
+                for k, v in task.items()
+                if k in ("column", "source", "job", "op", "note") and v
+            }
+            if not item.get("op") or not any(item.get(k) for k in ("column", "source", "job")):
+                return {"error": f"任务格式不对: {task}"}
+            norm.append(item)
+
+        have_cols = {t["column"] for t in norm if t.get("column")}
+        have_srcs = {t["source"] for t in norm if t.get("source")}
+        have_jobs = {t["job"] for t in norm if t.get("job")}
+        missing = {
+            "columns": [c for c in self._required_columns() if c not in have_cols],
+            "sources": [s for s in self._required_sources() if s not in have_srcs],
+            "jobs": [j for j in self._required_jobs() if j not in have_jobs],
+        }
+        if any(missing.values()):
+            return {
+                "error": "计划漏项，补全后重新 set_plan",
+                **{k: v[:12] for k, v in missing.items() if v},
+            }
+        self.plan = norm
+        return {"tasks": len(norm), "next": "add_job / add_extract"}
 
     def _tool_add_extract(
         self,
@@ -416,6 +524,7 @@ class Builder:
                 for st in self.jobs.values()
             ],
             **self._progress(),
+            **self._plan_progress(),
         }
 
     def _tool_check(self) -> dict:
@@ -424,6 +533,14 @@ class Builder:
         return {"passed": not issues, "issues": issues}
 
     def _tool_finish(self) -> dict:
+        if not self.plan:
+            return {"error": "先调用 set_plan，把每列/每源/每个 job 的计划写出来"}
+        open_items = [t for t in self.plan if not self._task_done(t)]
+        if open_items:
+            return {
+                "error": f"计划还有 {len(open_items)} 项没完成",
+                "open": open_items[:10],
+            }
         if not self.jobs:
             return {"error": "还没有 job"}
         junk = [
@@ -615,6 +732,21 @@ def run_stepwise(
         )
         for call in calls:
             result = builder.call(call.name, call.arguments)
+            if "error" in result:
+                brief = f"ERROR {result['error']}"
+            elif "added" in result:
+                brief = (
+                    f"加了 {result['added']} 步，共 {result['transforms']} 步，"
+                    f"缺列 {result.get('columns_missing_count', '?')}，"
+                    f"未用源 {len(result.get('unused_extracts') or [])}"
+                )
+            elif "tasks" in result:
+                brief = f"计划 {result['tasks']} 项"
+            elif result.get("passed"):
+                brief = "通过"
+            else:
+                brief = json.dumps(result, ensure_ascii=False)[:120]
+            print(f"[step {step + 1}] {call.name}: {brief}", file=sys.stderr, flush=True)
             payload = json.dumps(result, ensure_ascii=False, default=str)
             messages.append(
                 {

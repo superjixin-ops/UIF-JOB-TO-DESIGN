@@ -266,3 +266,168 @@ def build_llm(mode: str, model: str = "") -> LLM:
     if mode == "scripted":
         return ScriptedLLM([])
     return OpenAICompatibleLLM(model)
+
+
+# --------------------------------------------------------------------------
+# OpenCode 本地服务（不经过 DeepSeek 的 key）
+# --------------------------------------------------------------------------
+OPENCODE_CLI = (
+    "/Users/jixinlai/Library/Application Support/ai.opencode.desktop/cli/"
+    "2.4.1-arm64/opencode-cli"
+)
+
+ACTION_PROTOCOL = """你现在只能输出一个 JSON 对象，不要解释、不要 Markdown 代码块：
+{"tool": "<工具名>", "args": {...}}
+每次只调用一个工具。"""
+
+
+def _render_prompt(messages: list[dict], tools: list[dict]) -> str:
+    lines: list[str] = []
+    for m in messages:
+        role = m.get("role")
+        content = m.get("content") or ""
+        if role == "system":
+            lines.append("[system]\n" + str(content))
+        elif role == "user":
+            lines.append("[user]\n" + str(content))
+        elif role == "assistant":
+            if content:
+                lines.append("[assistant]\n" + str(content))
+            for c in m.get("tool_calls") or []:
+                fn = c.get("function") or {}
+                lines.append(f"[assistant action] {fn.get('name')} {fn.get('arguments')}")
+        elif role == "tool":
+            lines.append(f"[tool result: {m.get('name')}]\n{content}")
+
+    if tools:
+        lines.append(ACTION_PROTOCOL)
+        lines.append("可用工具：")
+        for t in tools:
+            fn = t.get("function") or {}
+            lines.append(
+                f"- {fn.get('name')}: {fn.get('description')} "
+                f"参数={json.dumps(fn.get('parameters'), ensure_ascii=False)}"
+            )
+    return "\n\n".join(lines)
+
+
+def _parse_action(text: str) -> list[ToolCall]:
+    """从模型输出里抠出 {"tool": ..., "args": ...}。"""
+    s = text.strip()
+    if s.startswith("```"):
+        s = s.strip("`")
+        if s.lower().startswith("json"):
+            s = s[4:]
+    start = s.find("{")
+    if start < 0:
+        return []
+    depth = 0
+    for i in range(start, len(s)):
+        if s[i] == "{":
+            depth += 1
+        elif s[i] == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    data = json.loads(s[start : i + 1])
+                except json.JSONDecodeError:
+                    return []
+                if isinstance(data, dict) and data.get("tool"):
+                    args = data.get("args")
+                    return [
+                        ToolCall(
+                            id="call-1",
+                            name=str(data["tool"]),
+                            arguments=args if isinstance(args, dict) else {},
+                        )
+                    ]
+                return []
+    return []
+
+
+class OpenCodeCLILLM:
+    """通过本机 OpenCode CLI 调用模型。
+
+    为什么走 CLI 而不是 HTTP：
+        本地服务的 OpenAI 兼容端点不对外暴露 key；
+        CLI 已经处理好鉴权、模型选择、流式输出。
+        代价是每次调用多几秒、多 6k 左右的系统开销。
+    """
+
+    def __init__(
+        self,
+        model: str = "opencode-go/deepseek-v4.1-flash",
+        *,
+        cli: str | None = None,
+        agent: str = "plan",
+        timeout: int = 600,
+    ) -> None:
+        self.model = model
+        self.name = model
+        self.cli = cli or os.getenv("PDC_OPENCODE_CLI") or OPENCODE_CLI
+        self.agent = agent
+        self.timeout = timeout
+
+    def chat(self, messages: list[dict], tools: list[dict]) -> LLMReply:
+        import subprocess
+
+        prompt = _render_prompt(messages, tools)
+        cmd = [
+            self.cli,
+            "run",
+            "--model",
+            self.model,
+            "--agent",
+            self.agent,
+            "--format",
+            "json",
+            "--archived",
+            prompt,
+        ]
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"OpenCode 调用超时（{self.timeout}s）") from exc
+
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"OpenCode 调用失败（{proc.returncode}）: {proc.stderr.strip()[:300]}"
+            )
+
+        text_parts: list[str] = []
+        tokens_in = tokens_out = 0
+        error = ""
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            kind = event.get("type")
+            part = event.get("part") or {}
+            if kind == "text":
+                text_parts.append(str(part.get("text") or ""))
+            elif kind == "step_finish":
+                usage = part.get("tokens") or {}
+                tokens_in += int(usage.get("input") or 0)
+                tokens_out += int(usage.get("output") or 0)
+            elif kind == "error":
+                error = str((event.get("error") or {}).get("message") or "")
+
+        text = "".join(text_parts).strip()
+        if not text and error:
+            raise RuntimeError(f"OpenCode 返回错误: {error}")
+        return LLMReply(
+            content=text,
+            tool_calls=_parse_action(text) if tools else [],
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+        )

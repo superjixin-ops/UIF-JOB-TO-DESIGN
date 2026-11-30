@@ -62,6 +62,11 @@ def cmd_design(args: argparse.Namespace) -> int:
 
 def _make_llm(model: str, route: str):
     """route 非空且目录里有多个模型时，启用路由 + 熔断。"""
+    if model.startswith("opencode"):
+        from pdc.llm import OpenCodeCLILLM
+
+        return OpenCodeCLILLM(model)
+
     from pdc.routing import RoutedLLM, Router, load_catalog
 
     catalog = load_catalog(os.getenv("PDC_MODELS"))
@@ -357,7 +362,10 @@ def cmd_build(args: argparse.Namespace) -> int:
     # 读文档时可能要用模型翻译长段落的变换说明，所以先把模型建好。
     # 没有 key 也能读，只是长段落会被跳过（--dry-run 用得上）。
     llm = None
-    if os.getenv("OPENAI_API_KEY") or os.getenv("DEEPSEEK_API_KEY"):
+    if args.model.startswith("opencode"):
+        # 走本机 OpenCode CLI，不需要外部 key。
+        llm = _make_llm(args.model, "")
+    elif os.getenv("OPENAI_API_KEY") or os.getenv("DEEPSEEK_API_KEY"):
         llm = _make_llm(args.model, getattr(args, "route", ""))
 
     spec = None
