@@ -43,7 +43,8 @@ STEPWISE_SYSTEM = """你是 pipeline 构建 agent。你通过工具一步一步�
 1. 然后 add_job 建 job，再 add_extract 声明数据源。
 2. 按目标列逐个加变换，一次 add_transforms 写 1-3 步。
 3. 不确定参数时调用 type_info 查这个类型要什么。
-4. 每写几批调用 state：它会告诉你还缺哪些列、哪些源没用。
+4. 每写几批调用 state：它会告诉你还缺哪些列、哪些源没用、
+   哪些复杂列的步数不够（need 是从文档段落推出来的）。
 5. 全部写完后 set_load，再 finish。
 
 硬规则：
@@ -221,6 +222,7 @@ class Builder:
     catalog: dict | None
     out_dir: Path
     jobs: dict[str, JobState] = field(default_factory=dict)
+    notes: dict[str, str] = field(default_factory=dict)
     plan: list[dict] = field(default_factory=list)
     finished: bool = False
     text: str = ""
@@ -278,13 +280,43 @@ class Builder:
     def _required_jobs(self) -> list[str]:
         return list(self.spec.jobs)
 
-    def _column_seen(self, name: str) -> bool:
+    def _min_steps(self, column: str) -> int:
+        """复杂列要几步。从文档原文推，不写死业务规则。
+
+        编号步骤（1. 2. 3.）-> 按条数；
+        多个硬关键词（join/lookup/hash/rank...）-> 2 起；
+        长段落 -> 2 起；其余 1 步。
+        """
+        note = self.notes.get(column, "")
+        if not note:
+            return 1
+        numbered = len(re.findall(r"(?:^|\n)\s*\d+[\.\)]", note))
+        if numbered >= 2:
+            return min(numbered, 5)
+        low = note.lower()
+        hard = sum(
+            1
+            for k in (
+                "join", "lookup", "case when", "hash", "md5", "max(",
+                "rank", "score", "dedup", "maximum",
+            )
+            if k in low
+        )
+        if hard >= 2:
+            return min(2 + hard // 2, 4)
+        return 2 if len(note) > 200 else 1
+
+    def _column_hits(self, name: str) -> int:
         pattern = rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])"
+        hits = 0
         for st in self.jobs.values():
             for t in st.transforms:
                 if re.search(pattern, json.dumps(t, ensure_ascii=False, default=str)):
-                    return True
-        return False
+                    hits += 1
+        return hits
+
+    def _column_seen(self, name: str) -> bool:
+        return self._column_hits(name) > 0
 
     def _source_seen(self, alias: str) -> bool:
         pattern = rf"(?<![A-Za-z0-9_]){re.escape(alias)}(?![A-Za-z0-9_])"
@@ -605,6 +637,14 @@ class Builder:
                 "error": f"还有 {progress['columns_missing_count']} 个目标列没有出现在任何变换里",
                 "columns_missing": progress.get("columns_missing"),
             }
+        if progress.get("columns_underbuilt_count"):
+            return {
+                "error": (
+                    f"{progress['columns_underbuilt_count']} 个复杂列的变换步数不够；"
+                    "按 state 里的 need 补"
+                ),
+                "columns_underbuilt": progress.get("columns_underbuilt"),
+            }
         text = emit.dump(self.assemble())
         issues = self._validate(text)
         if issues:
@@ -692,10 +732,17 @@ class Builder:
             )
 
         missing = [c for c in columns if c not in seen]
+        underbuilt = [
+            {"column": c, "have": self._column_hits(c), "need": self._min_steps(c)}
+            for c in columns
+            if self._column_hits(c) < self._min_steps(c)
+        ]
         return {
             "columns_total": len(columns),
             "columns_missing": missing[:10],
             "columns_missing_count": len(missing),
+            "columns_underbuilt": underbuilt[:10],
+            "columns_underbuilt_count": len(underbuilt),
             "unused_extracts": unused[:10],
         }
 
@@ -719,6 +766,7 @@ def run_stepwise(
         spec=spec,
         catalog=catalog,
         out_dir=out_dir,
+        notes=dict((getattr(spec, "facts", None) or {}).get("notes") or {}),
     )
 
     goal = (

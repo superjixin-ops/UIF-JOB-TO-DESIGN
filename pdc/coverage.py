@@ -31,6 +31,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -55,24 +56,39 @@ def _flatten(value: Any) -> list[str]:
     return [str(value)]
 
 
-def _haystack(job: JobSpec) -> str:
-    parts: list[str] = []
+def _transform_blob(t: Any) -> str:
+    parts = list(t.inputs)
+    if t.output:
+        parts.append(t.output)
+    parts.extend(_flatten(t.detail))
+    if t.sql:
+        parts.append(t.sql)
+    return "\n".join(parts)
+
+
+def _is_weak_ref(t: Any) -> bool:
+    """`SELECT 1 ... FROM X` / `ON 1=1` 只是"提了一下名字"，没真用。
+
+    实测模型用这种假 join 让"未使用的数据源"变成"已引用"。
+    """
+    text = json.dumps(t.detail, ensure_ascii=False, default=str) + (t.sql or "")
+    return "SELECT 1" in text or "ON 1=1" in text or "ON TRUE" in text
+
+
+def _haystack(job: JobSpec) -> tuple[str, str]:
+    """返回 (强引用, 弱引用)。直出 job 的 loadObject 算强引用。"""
+    strong: list[str] = []
+    weak: list[str] = []
     for t in job.transforms:
-        parts.extend(t.inputs)
-        if t.output:
-            parts.append(t.output)
-        parts.extend(_flatten(t.detail))
-        if t.sql:
-            parts.append(t.sql)
-    # 直出（extract -> load，没有变换）是合法模式：
-    # 真实语料里 4,110 个 job 就是这样。loadObject 引用也算"用了"。
+        blob = _transform_blob(t)
+        (weak if _is_weak_ref(t) else strong).append(blob)
     if job.load:
         if job.load.object_name:
-            parts.append(job.load.object_name)
+            strong.append(job.load.object_name)
         for obj in job.load.objects:
             if obj.load_object:
-                parts.append(obj.load_object)
-    return "\n".join(parts)
+                strong.append(obj.load_object)
+    return "\n".join(strong), "\n".join(weak)
 
 
 def _uses(alias: str, blob: str) -> bool:
@@ -106,9 +122,18 @@ def check(facts: PipelineFacts, *, strict: bool = False) -> list[Issue]:
         if any(t.transform_type == "Template" for t in job.transforms):
             continue
 
-        blob = _haystack(job)
+        strong, weak = _haystack(job)
         for e in job.extracts:
-            if _uses(e.alias, blob):
+            if _uses(e.alias, strong):
+                continue
+            if _uses(e.alias, weak):
+                out.append(
+                    Issue(
+                        "C_WEAK_EXTRACT_REF",
+                        f"{job.job_type}: 数据源 {e.alias} 只被 SELECT 1 / ON 1=1 这类假 join 引用",
+                        "换成带真实关联条件的 join；假 join 不产生业务效果",
+                    )
+                )
                 continue
             out.append(
                 Issue(

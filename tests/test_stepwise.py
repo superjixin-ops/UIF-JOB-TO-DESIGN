@@ -40,13 +40,18 @@ def _spec() -> DesignSpec:
     )
 
 
-def _builder(tmp_path: Path, catalog: dict | None = None) -> Builder:
+def _builder(
+    tmp_path: Path,
+    catalog: dict | None = None,
+    notes: dict | None = None,
+) -> Builder:
     return Builder(
         pipeline="t",
         kind="FactPipeline",
         spec=_spec(),
         catalog=catalog,
         out_dir=tmp_path,
+        notes=notes or {},
     )
 
 
@@ -278,3 +283,59 @@ def test_parse_multiple_actions() -> None:
     text = '{"actions": [{"tool": "add_job", "args": {"jobType": "eid"}}, {"tool": "state", "args": {}}]}'
     calls = _parse_action(text)
     assert [c.name for c in calls] == ["add_job", "state"]
+
+
+
+class TestDepth:
+    def test_min_steps_from_numbered_note(self, tmp_path) -> None:
+        b = _builder(tmp_path, notes={"X": "1. find\n2. score\n3. pick"})
+        assert b._min_steps("X") == 3
+
+    def test_min_steps_from_keywords(self, tmp_path) -> None:
+        b = _builder(tmp_path, notes={"X": "join with A, then lookup B and max(date)"})
+        assert b._min_steps("X") >= 2
+
+    def test_finish_rejects_underbuilt(self, tmp_path) -> None:
+        b = _builder(tmp_path, notes={"X": "1. find\n2. score\n3. pick"})
+        b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "join+score"},
+            {"job": "eid", "op": "build"},
+        ]})
+        b.call("add_job", {"jobType": "eid"})
+        b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+        b.call("add_transforms", {
+            "job": "eid",
+            "steps": [{
+                "transformType": "Trim",
+                "objectNames": ["SRC"],
+                "aliasResult": "SRC",
+                "params": {"columns": ["X"]},
+            }],
+        })
+        b.call("set_load", {"job": "eid", "query": "fact/T"})
+        err = b.call("finish", {})["error"]
+        assert "步数不够" in err
+
+    def test_underbuilt_clears(self, tmp_path) -> None:
+        b = _builder(tmp_path, notes={"X": "1. find\n2. score\n3. pick"})
+        b.call("set_plan", {"tasks": [
+            {"column": "X", "op": "join+score"},
+            {"job": "eid", "op": "build"},
+        ]})
+        b.call("add_job", {"jobType": "eid"})
+        b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
+        for ttype, params in (
+            ("Trim", {"columns": ["X"]}),
+            ("AddColumns", {"columns": ["X"], "value": "lit(1)"}),
+            ("FillNA", {"columns": ["X"], "value": "Unassigned"}),
+        ):
+            b.call("add_transforms", {
+                "job": "eid",
+                "steps": [{
+                    "transformType": ttype,
+                    "objectNames": ["SRC"],
+                    "aliasResult": "SRC",
+                    "params": params,
+                }],
+            })
+        assert b._progress()["columns_underbuilt_count"] == 0

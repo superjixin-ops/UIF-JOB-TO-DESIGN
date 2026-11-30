@@ -157,3 +157,27 @@ class TestUnusedExtract:
             "            query: a/b\n",
         )
         assert check(parse_pipeline(path)) == []
+
+
+def test_fake_join_is_not_a_use(tmp_path) -> None:
+    """`SELECT 1 ... FROM A, B` 只是提了一下名字，不算使用 B。"""
+    path = _pipeline(
+        tmp_path,
+        "    - jobType: eid\n"
+        "      setups: {size: T}\n"
+        "      extract:\n"
+        + _extract("A")
+        + _extract("B")
+        + "      transform:\n"
+        "        - transformType: SparkSql\n"
+        "          objectNames: [A]\n"
+        "          query: SELECT 1 AS _p FROM A, B\n"
+        "          aliasResult: A\n"
+        "      load:\n"
+        "        connections:\n"
+        "          - connector: cos\n"
+        "            credentials: cos\n"
+        "            query: a/b\n",
+    )
+    codes = [i.code for i in check(parse_pipeline(path))]
+    assert "C_WEAK_EXTRACT_REF" in codes
