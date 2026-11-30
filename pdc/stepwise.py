@@ -101,6 +101,12 @@ TOOLS = [
         ["tasks"],
     ),
     _tool(
+        "remove_job",
+        "删掉一个空 job（没有源、没有变换、没有 load）。建错了用它恢复。",
+        {"job": {"type": "string"}},
+        ["job"],
+    ),
+    _tool(
         "add_extract",
         "声明一个数据源。alias 之后可以在 objectNames 里引用。",
         {
@@ -224,7 +230,12 @@ class Builder:
     def call(self, name: str, args: dict) -> dict:
         fn: Callable[..., dict] | None = getattr(self, f"_tool_{name}", None)
         if fn is None:
-            return {"error": f"未知工具 {name}"}
+            allowed = sorted(
+                k[len("_tool_") :]
+                for k in dir(self)
+                if k.startswith("_tool_")
+            )
+            return {"error": f"未知工具 {name}；可用工具 {allowed}"}
         try:
             return fn(**args)
         except TypeError as exc:
@@ -233,6 +244,10 @@ class Builder:
     def _tool_add_job(self, jobType: str, size: str = "M") -> dict:
         if jobType in self.jobs:
             return {"error": f"job {jobType} 已存在"}
+        if jobType not in self.spec.jobs:
+            return {
+                "error": f"job {jobType} 不在文档里；只能建 {list(self.spec.jobs)}"
+            }
         self.jobs[jobType] = JobState(job_type=jobType, size=size)
         return {"jobs": list(self.jobs)}
 
@@ -318,6 +333,15 @@ class Builder:
             }
         self.plan = norm
         return {"tasks": len(norm), "next": "add_job / add_extract"}
+
+    def _tool_remove_job(self, job: str) -> dict:
+        st = self.jobs.get(job)
+        if st is None:
+            return {"error": f"没有 job {job}"}
+        if st.extracts or st.transforms or st.load:
+            return {"error": f"job {job} 不是空的，不能删"}
+        del self.jobs[job]
+        return {"jobs": list(self.jobs)}
 
     def _tool_add_extract(
         self,
@@ -549,7 +573,9 @@ class Builder:
             if not st.extracts and not st.transforms
         ]
         if junk:
-            return {"error": f"这些 job 是空的（没有源也没有变换）: {junk}"}
+            return {
+                "error": f"这些 job 是空的（没有源也没有变换）: {junk}；用 remove_job 删掉"
+            }
         missing_load = [j for j, st in self.jobs.items() if not st.load]
         if missing_load:
             return {"error": f"这些 job 还没 set_load: {missing_load}"}
@@ -689,6 +715,7 @@ def run_stepwise(
     spent = 0
     last_issue_key: tuple[str, ...] = ()
     stuck = 0
+    unknown_tools = 0
     for step in range(max_steps):
         try:
             reply = llm.chat(messages, TOOLS)
@@ -768,6 +795,18 @@ def run_stepwise(
             )
             if tracer is not None:
                 tracer.record("tool", call.name, input=call.arguments, output=result)
+
+            if str(result.get("error", "")).startswith("未知工具"):
+                unknown_tools += 1
+                if unknown_tools >= 3:
+                    return {
+                        "status": "stuck",
+                        "steps": step + 1,
+                        "tokens": spent,
+                        "message": "连续 3 次调用不存在的工具；可用工具在 error 里",
+                    }
+            else:
+                unknown_tools = 0
 
             # 卡住检测：连续 3 次同一组问题，直接停。
             # 实测模型会对着"连接器不合法"反复 finish，烧掉 100 万 token。

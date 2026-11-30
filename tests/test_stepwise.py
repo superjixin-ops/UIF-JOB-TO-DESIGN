@@ -131,6 +131,11 @@ class TestTools:
         assert res["added"] == 0
         assert "缺必填参数" in res["rejected"][0]
 
+    def test_unknown_tool_lists_allowed(self, tmp_path) -> None:
+        err = _builder(tmp_path).call("remove", {})["error"]
+        assert "未知工具" in err
+        assert "add_job" in err
+
     def test_type_info_reads_catalog(self, tmp_path) -> None:
         catalog = {
             "transforms": {
@@ -220,26 +225,17 @@ def test_run_stepwise_reaches_finish(tmp_path) -> None:
     assert (tmp_path / "t.yaml").exists()
 
 
-def test_finish_rejects_empty_job(tmp_path) -> None:
+def test_add_job_rejects_unknown(tmp_path) -> None:
+    # 模型会把文档名误读成 jobType；不能让它在状态里留垃圾。
     b = _builder(tmp_path)
-    b.call("set_plan", {"tasks": [
-        {"column": "X", "op": "rename"},
-        {"job": "eid", "op": "build"},
-    ]})
+    res = b.call("add_job", {"jobType": "SparkJob"})
+    assert "不在文档里" in res["error"]
+
+
+def test_remove_job_recovers(tmp_path) -> None:
+    b = _builder(tmp_path)
     b.call("add_job", {"jobType": "eid"})
-    b.call("add_extract", {"job": "eid", "alias": "SRC", "connector": "cos"})
-    b.call("add_transforms", {
-        "job": "eid",
-        "steps": [{
-            "transformType": "Trim",
-            "objectNames": ["SRC"],
-            "aliasResult": "SRC",
-            "params": {"columns": ["X"]},
-        }],
-    })
-    b.call("set_load", {"job": "eid", "query": "fact/T"})
-    b.call("add_job", {"jobType": "junk"})
-    assert "空" in b.call("finish", {})["error"]
+    assert b.call("remove_job", {"job": "eid"})["jobs"] == []
 
 
 def test_finish_rejects_missing_columns(tmp_path) -> None:
